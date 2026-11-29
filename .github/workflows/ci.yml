@@ -31,10 +31,11 @@ jobs:
         run: |
           set -euo pipefail
           buf lint
-          if git rev-parse --verify origin/main >/dev/null 2>&1; then
+          if git rev-parse --verify origin/main >/dev/null 2>&1 && \
+             git ls-tree -r --name-only origin/main -- api/proto | grep '\.proto$' >/dev/null; then
             buf breaking --against '.git#branch=origin/main'
           else
-            echo "No origin/main reference present yet; skipping buf breaking."
+            echo "No .proto files on origin/main yet; skipping buf breaking."
           fi
 
       - name: Go vet
