@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+import "vraxter/v1/common.proto";
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service ConfigService {
+  rpc GetHealth(GetHealthRequest) returns (GetHealthResponse);
+  rpc GetConfig(GetConfigRequest) returns (GetConfigResponse);
+  rpc UpdateConfig(UpdateConfigRequest) returns (UpdateConfigResponse);
+}
+
+message GetHealthRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+}
+
+message GetHealthResponse {
+  HealthStatus status = 1;
+}
+
+message GetConfigRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+}
+
+message GetConfigResponse {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  bool airgap_mode = 3;
+  bytes config_json = 4;
+}
+
+message UpdateConfigRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  bytes config_json = 3;
+}
+
+message UpdateConfigResponse {
+  bool updated = 1;
+  bool airgap_mode = 2;
+}

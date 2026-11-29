@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+import "vraxter/v1/common.proto";
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service EventService {
+  rpc IngestEvent(IngestEventRequest) returns (IngestEventResponse);
+  rpc SubscribeTelemetry(SubscribeTelemetryRequest) returns (stream SubscribeTelemetryResponse);
+}
+
+message IngestEventRequest {
+  Event event = 1;
+  bool sync = 2;
+}
+
+message IngestEventResponse {
+  string event_id = 1;
+  bool accepted = 2;
+  repeated ActionResult results = 3;
+}
+
+message SubscribeTelemetryRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+}
+
+message SubscribeTelemetryResponse {
+  TelemetryEvent event = 1;
+}

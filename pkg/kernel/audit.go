@@ -1,0 +1,115 @@
+package kernel
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+// AuditEventKind classifies immutable forensic records written to AuditLedger.
+type AuditEventKind string
+
+const (
+	AuditActionIntent      AuditEventKind = "action_intent"
+	AuditActionOutcome     AuditEventKind = "action_outcome"
+	AuditActionFailed      AuditEventKind = "action_failed"
+	AuditActionDenied      AuditEventKind = "action_denied"
+	AuditPolicyDenied                     = AuditActionDenied
+	AuditApprovalRequested AuditEventKind = "approval_requested"
+	AuditApprovalResolved  AuditEventKind = "approval_resolved"
+	AuditSkillLoaded       AuditEventKind = "skill_loaded"
+	AuditSkillRejected     AuditEventKind = "skill_rejected"
+	AuditConfigChanged        AuditEventKind = "config_changed"
+	AuditAirgapDowngrade      AuditEventKind = "airgap_downgrade"
+	AuditAccessDenied         AuditEventKind = "access_denied"
+	AuditSessionCreated       AuditEventKind = "session_created"
+	AuditSessionShared        AuditEventKind = "session_shared"
+	AuditSessionAccessRevoked AuditEventKind = "session_access_revoked"
+	AuditSessionClosed        AuditEventKind = "session_closed"
+	AuditPlanProposed         AuditEventKind = "plan_proposed"
+	AuditPlanApproved         AuditEventKind = "plan_approved"
+	AuditPlanRejected         AuditEventKind = "plan_rejected"
+	AuditArtifactEmitted      AuditEventKind = "artifact_emitted"
+	AuditPlaybookSaved        AuditEventKind = "playbook_saved"
+)
+
+// AuditEntryInput is the caller-supplied payload submitted to AuditLedger.Append.
+type AuditEntryInput struct {
+	TenantID      string          `json:"tenant_id"`
+	VerticalID    string          `json:"vertical_id"`
+	PrincipalID   string          `json:"principal_id,omitempty"`
+	PrincipalRole Role            `json:"principal_role,omitempty"`
+	Kind          AuditEventKind  `json:"kind"`
+	DecisionID    string          `json:"decision_id,omitempty"`
+	ApprovalID    string          `json:"approval_id,omitempty"`
+	ActionHash    string          `json:"action_hash,omitempty"`
+	ParentEventID string          `json:"parent_event_id,omitempty"`
+	CorrelationID string          `json:"correlation_id,omitempty"`
+	Summary       string          `json:"summary"`
+	Payload       json.RawMessage `json:"payload,omitempty"`
+}
+
+// Normalize canonicalizes TenantID and trims whitespace.
+func (a *AuditEntryInput) Normalize() {
+	a.TenantID = NormalizeTenantID(a.TenantID)
+	a.VerticalID = strings.TrimSpace(a.VerticalID)
+	a.PrincipalID = strings.TrimSpace(a.PrincipalID)
+	a.ParentEventID = strings.TrimSpace(a.ParentEventID)
+	a.CorrelationID = strings.TrimSpace(a.CorrelationID)
+	a.Summary = strings.TrimSpace(a.Summary)
+}
+
+// AuditEntry is a signed, hash-chained forensic ledger record.
+type AuditEntry struct {
+	Seq           uint64          `json:"seq"`
+	ID            string          `json:"id"`
+	Timestamp     time.Time       `json:"timestamp"`
+	PrevHash      string          `json:"prev_hash"`
+	EntryHash     string          `json:"entry_hash"`
+	Signature     string          `json:"signature"`
+	TenantID      string          `json:"tenant_id"`
+	VerticalID    string          `json:"vertical_id"`
+	PrincipalID   string          `json:"principal_id,omitempty"`
+	PrincipalRole Role            `json:"principal_role,omitempty"`
+	Kind          AuditEventKind  `json:"kind"`
+	DecisionID    string          `json:"decision_id,omitempty"`
+	ApprovalID    string          `json:"approval_id,omitempty"`
+	ActionHash    string          `json:"action_hash,omitempty"`
+	ParentEventID string          `json:"parent_event_id,omitempty"`
+	CorrelationID string          `json:"correlation_id,omitempty"`
+	Summary       string          `json:"summary"`
+	Payload       json.RawMessage `json:"payload,omitempty"`
+}
+
+// AuditFilter scopes forensic log queries.
+type AuditFilter struct {
+	TenantID      string         `json:"tenant_id,omitempty"`
+	VerticalID    string         `json:"vertical_id,omitempty"`
+	Kind          AuditEventKind `json:"kind,omitempty"`
+	CorrelationID string         `json:"correlation_id,omitempty"`
+	Since         *time.Time     `json:"since,omitempty"`
+	Until         *time.Time     `json:"until,omitempty"`
+	AfterSeq      uint64         `json:"after_seq,omitempty"`
+	Limit         int            `json:"limit,omitempty"`
+}
+
+// VerificationReport summarizes offline cryptographic verification of the ledger.
+type VerificationReport struct {
+	Valid              bool   `json:"valid"`
+	EntriesChecked     uint64 `json:"entries_checked"`
+	FirstSeq           uint64 `json:"first_seq"`
+	LastSeq            uint64 `json:"last_seq"`
+	LastHash           string `json:"last_hash"`
+	BrokenAtSeq        uint64 `json:"broken_at_seq,omitempty"`
+	FailureReason      string `json:"failure_reason,omitempty"`
+	DualSinkConsistent bool   `json:"dual_sink_consistent"`
+}
+
+// AuditLedger is the single fail-closed forensic ledger per kernel lifecycle.
+// If Append returns an error, the caller must abort before side effects occur.
+type AuditLedger interface {
+	Append(ctx context.Context, input AuditEntryInput) (AuditEntry, error)
+	Query(ctx context.Context, filter AuditFilter) ([]AuditEntry, error)
+	Verify(ctx context.Context) (VerificationReport, error)
+}

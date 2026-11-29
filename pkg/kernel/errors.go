@@ -1,0 +1,127 @@
+// Package kernel defines the pure, dependency-free domain types, sentinel
+// errors, and orthogonal interfaces shared across the Vraxter core and all
+// external verticals.
+package kernel
+
+import "fmt"
+
+// sentinelError is an immutable compile-time error value. Using a constant
+// string type prevents accidental mutation of package-level error values.
+type sentinelError string
+
+func (e sentinelError) Error() string { return string(e) }
+
+const (
+	// Domain and configuration validation errors.
+	ErrInvalidInput    sentinelError = "vraxter: invalid input"
+	ErrInvalidConfig   sentinelError = "vraxter: invalid configuration"
+	ErrInvalidTenant   sentinelError = "vraxter: invalid tenant identifier"
+	ErrInvalidVertical sentinelError = "vraxter: invalid vertical identifier"
+
+	// Policy, RBAC, Airgap, and config integrity errors.
+	ErrPolicyDenied           sentinelError = "vraxter: policy denied"
+	ErrDenied                               = ErrPolicyDenied
+	ErrPermissionDenied       sentinelError = "vraxter: permission denied"
+	ErrRateLimited            sentinelError = "vraxter: rate limit exceeded"
+	ErrConcurrencyLimit       sentinelError = "vraxter: concurrency limit exceeded"
+	ErrAirgapViolation        sentinelError = "vraxter: airgap mode violation"
+	ErrConfigSignatureInvalid sentinelError = "vraxter: configuration signature invalid"
+
+	// Human-in-the-Loop (HITL) approval errors.
+	ErrApprovalRequired        sentinelError = "vraxter: human approval required"
+	ErrApprovalNotFound        sentinelError = "vraxter: approval ticket not found"
+	ErrApprovalExpired         sentinelError = "vraxter: approval ticket expired"
+	ErrApprovalInvalidNonce    sentinelError = "vraxter: approval nonce invalid"
+	ErrApprovalAlreadyConsumed sentinelError = "vraxter: approval ticket already consumed"
+	ErrApprovalTampered        sentinelError = "vraxter: approval payload hash mismatch"
+
+	// Forensic AuditLedger errors (fail-closed).
+	ErrAuditFailure     sentinelError = "vraxter: audit ledger write failed"
+	ErrAuditTampered    sentinelError = "vraxter: audit ledger tampering detected"
+	ErrAuditChainBroken sentinelError = "vraxter: audit hash chain broken"
+
+	// Storage, cryptography, and secret management errors.
+	ErrStorageLocked      sentinelError = "vraxter: storage locked by another instance"
+	ErrCryptoFailure      sentinelError = "vraxter: cryptographic operation failed"
+	ErrSecretNotFound     sentinelError = "vraxter: secret reference not found"
+	ErrSecretAccessDenied sentinelError = "vraxter: secret access denied"
+
+	// WASM sandbox and skill verification errors.
+	ErrSkillSignatureInvalid sentinelError = "vraxter: skill Ed25519 signature invalid"
+	ErrSkillHashMismatch     sentinelError = "vraxter: skill SHA-256 hash mismatch"
+	ErrForbiddenImport       sentinelError = "vraxter: forbidden WASM import detected"
+	ErrFuelExhausted         sentinelError = "vraxter: WASM CPU fuel exhausted"
+	ErrMemoryLimitExceeded   sentinelError = "vraxter: WASM memory limit exceeded"
+	ErrQuotaExceeded         sentinelError = "vraxter: QuotaFS storage quota exceeded"
+	ErrSchemaViolation       sentinelError = "vraxter: JSON schema validation failed"
+	ErrExecutionTimeout      sentinelError = "vraxter: execution deadline exceeded"
+
+	// NetworkShield anti-SSRF and DNS pinning errors.
+	ErrNetworkDenied        sentinelError = "vraxter: network access denied"
+	ErrSSRFBlocked          sentinelError = "vraxter: SSRF destination blocked"
+	ErrDNSRebindingDetected sentinelError = "vraxter: DNS rebinding detected"
+	ErrRedirectBlocked      sentinelError = "vraxter: HTTP redirect blocked"
+
+	// Cognitive / LLM plane errors.
+	ErrCircuitOpen            sentinelError = "vraxter: cognitive circuit breaker open"
+	ErrTokenBudgetExceeded    sentinelError = "vraxter: cognitive token budget exceeded"
+	ErrCognitiveInvalidOutput sentinelError = "vraxter: cognitive output violated strict schema"
+
+	// Collaborative session and plan-gate errors.
+	ErrSessionNotFound     sentinelError = "vraxter: session not found"
+	ErrSessionClosed       sentinelError = "vraxter: session is closed"
+	ErrSessionExpired      sentinelError = "vraxter: session has expired"
+	ErrSessionConflict     sentinelError = "vraxter: session optimistic sequence conflict"
+	ErrPlanNotFound        sentinelError = "vraxter: execution plan not found"
+	ErrPlanTampered        sentinelError = "vraxter: execution plan hash mismatch"
+	ErrPlanAlreadyResolved sentinelError = "vraxter: execution plan already resolved"
+
+	// Kernel lifecycle errors.
+	ErrAlreadyRunning sentinelError = "vraxter: kernel already running"
+	ErrNotRunning     sentinelError = "vraxter: kernel not running"
+	ErrShuttingDown   sentinelError = "vraxter: kernel shutting down"
+)
+
+// KernelError attaches structured operation context to a sentinel error while
+// preserving errors.Is matching against the underlying sentinel.
+// Callers must never place secret material in Detail.
+type KernelError struct {
+	Sentinel error
+	Op       string
+	Detail   string
+}
+
+func (e *KernelError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	switch {
+	case e.Op != "" && e.Detail != "":
+		return fmt.Sprintf("%s: %s: %s", e.Op, e.Sentinel.Error(), e.Detail)
+	case e.Op != "":
+		return fmt.Sprintf("%s: %s", e.Op, e.Sentinel.Error())
+	case e.Detail != "":
+		return fmt.Sprintf("%s: %s", e.Sentinel.Error(), e.Detail)
+	default:
+		return e.Sentinel.Error()
+	}
+}
+
+func (e *KernelError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Sentinel
+}
+
+// WrapError wraps a sentinel error with an operation name and sanitized detail.
+func WrapError(sentinel error, op, detail string) error {
+	if sentinel == nil {
+		return nil
+	}
+	return &KernelError{
+		Sentinel: sentinel,
+		Op:       op,
+		Detail:   detail,
+	}
+}

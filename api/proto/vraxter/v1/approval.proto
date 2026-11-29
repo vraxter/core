@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+import "vraxter/v1/common.proto";
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service ApprovalService {
+  rpc ListPending(ListPendingRequest) returns (ListPendingResponse);
+  rpc GetApproval(GetApprovalRequest) returns (GetApprovalResponse);
+  rpc ResolveApproval(ResolveApprovalRequest) returns (ResolveApprovalResponse);
+}
+
+message ListPendingRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+}
+
+message ListPendingResponse {
+  repeated ApprovalTicket tickets = 1;
+}
+
+message GetApprovalRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string approval_id = 3;
+}
+
+message GetApprovalResponse {
+  ApprovalTicket ticket = 1;
+}
+
+message ResolveApprovalRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string approval_id = 3;
+  string nonce = 4;
+  string decision = 5;
+  string reason = 6;
+}
+
+message ResolveApprovalResponse {
+  ApprovalTicket ticket = 1;
+  ActionResult action_result = 2;
+}

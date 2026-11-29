@@ -1,0 +1,91 @@
+package config
+
+import (
+	"time"
+
+	"github.com/vraxter/core/pkg/kernel"
+)
+
+// RoleBinding associates an authenticated principal with an explicit RBAC role
+// scoped to a tenant and vertical.
+type RoleBinding struct {
+	PrincipalID string      `json:"principal_id" yaml:"principal_id"`
+	TenantID    string      `json:"tenant_id" yaml:"tenant_id"`
+	VerticalID  string      `json:"vertical_id" yaml:"vertical_id"`
+	Role        kernel.Role `json:"role" yaml:"role"`
+}
+
+// RBACConfig defines explicit principal-to-role bindings. Unbound principals
+// are denied by default; DefaultRole must remain empty.
+type RBACConfig struct {
+	Bindings    []RoleBinding `json:"bindings" yaml:"bindings"`
+	DefaultRole kernel.Role   `json:"default_role,omitempty" yaml:"default_role,omitempty"`
+}
+
+// RateLimitConfig bounds request throughput for a policy rule.
+type RateLimitConfig struct {
+	Requests int           `json:"requests" yaml:"requests"`
+	Window   time.Duration `json:"window" yaml:"window"`
+}
+
+// PolicyRuleConfig declares a deterministic PolicyGate rule with optional
+// precompiled CEL condition and HITL approval TTL.
+type PolicyRuleConfig struct {
+	ID                 string              `json:"id" yaml:"id"`
+	Description        string              `json:"description,omitempty" yaml:"description,omitempty"`
+	Effect             kernel.PolicyEffect `json:"effect" yaml:"effect"`
+	AllowedRoles       []kernel.Role       `json:"allowed_roles,omitempty" yaml:"allowed_roles,omitempty"`
+	Principals         []string            `json:"principals,omitempty" yaml:"principals,omitempty"`
+	ActionKinds        []kernel.ActionKind `json:"action_kinds" yaml:"action_kinds"`
+	Targets            []string            `json:"targets" yaml:"targets"`
+	CELExpression      string              `json:"cel_expression,omitempty" yaml:"cel_expression,omitempty"`
+	RequireApprovalTTL time.Duration       `json:"require_approval_ttl,omitempty" yaml:"require_approval_ttl,omitempty"`
+	RateLimit          RateLimitConfig     `json:"rate_limit,omitempty" yaml:"rate_limit,omitempty"`
+	MaxConcurrency     int                 `json:"max_concurrency,omitempty" yaml:"max_concurrency,omitempty"`
+}
+
+// PolicyConfig governs the single PolicyGate. DefaultEffect must always be "deny".
+type PolicyConfig struct {
+	DefaultEffect kernel.PolicyEffect `json:"default_effect" yaml:"default_effect"`
+	Rules         []PolicyRuleConfig  `json:"rules" yaml:"rules"`
+}
+
+// ExplicitEndpointConfig represents a single tightly scoped host:port exception
+// (used for local/LAN endpoints such as vLLM or Ollama) that never relaxes the
+// default block on other private, loopback, or Cloud IMDS addresses.
+type ExplicitEndpointConfig struct {
+	Scheme string `json:"scheme" yaml:"scheme"`
+	Host   string `json:"host" yaml:"host"`
+	Port   uint16 `json:"port" yaml:"port"`
+}
+
+// NetworkAllowlistConfig configures the vertical-wide NetworkShield policy.
+type NetworkAllowlistConfig struct {
+	DefaultMode    kernel.NetworkMode       `json:"default_mode" yaml:"default_mode"`
+	AllowedDomains []string                 `json:"allowed_domains,omitempty" yaml:"allowed_domains,omitempty"`
+	AllowedCIDRs   []string                 `json:"allowed_cidrs,omitempty" yaml:"allowed_cidrs,omitempty"`
+	AllowedPorts   []uint16                 `json:"allowed_ports,omitempty" yaml:"allowed_ports,omitempty"`
+	PinnedLocal    []ExplicitEndpointConfig `json:"pinned_local,omitempty" yaml:"pinned_local,omitempty"`
+}
+
+// CryptoConfig configures persistent storage, audit ledger, and ephemeral
+// sandbox working directories.
+type CryptoConfig struct {
+	SQLitePath        string `json:"sqlite_path" yaml:"sqlite_path"`
+	AuditJSONLPath    string `json:"audit_jsonl_path" yaml:"audit_jsonl_path"`
+	AuditMaxFileBytes int64  `json:"audit_max_file_bytes" yaml:"audit_max_file_bytes"`
+	AuditMaxBackups   int    `json:"audit_max_backups" yaml:"audit_max_backups"`
+	SandboxWorkDir    string `json:"sandbox_work_dir" yaml:"sandbox_work_dir"`
+}
+
+// SecurityConfig aggregates all fail-closed security invariants for a vertical.
+type SecurityConfig struct {
+	AirgapMode           bool                   `json:"airgap_mode" yaml:"airgap_mode"`
+	RequireSignedConfig  bool                   `json:"require_signed_config" yaml:"require_signed_config"`
+	TrustedConfigPubKeys []string               `json:"trusted_config_pub_keys,omitempty" yaml:"trusted_config_pub_keys,omitempty"`
+	TrustedSkillPubKeys  []string               `json:"trusted_skill_pub_keys,omitempty" yaml:"trusted_skill_pub_keys,omitempty"`
+	RBAC                 RBACConfig             `json:"rbac" yaml:"rbac"`
+	Policy               PolicyConfig           `json:"policy" yaml:"policy"`
+	Network              NetworkAllowlistConfig `json:"network" yaml:"network"`
+	Crypto               CryptoConfig           `json:"crypto" yaml:"crypto"`
+}

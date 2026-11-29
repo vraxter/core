@@ -1,0 +1,106 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+message Event {
+  string id = 1;
+  string tenant_id = 2;
+  string vertical_id = 3;
+  string source = 4;
+  string kind = 5;
+  int64 timestamp_unix_ns = 6;
+  bytes payload_json = 7;
+  map<string, string> metadata = 8;
+  string session_id = 9;
+}
+
+message ActionProposal {
+  string proposal_id = 1;
+  string tenant_id = 2;
+  string vertical_id = 3;
+  string event_id = 4;
+  string origin = 5;
+  string action_kind = 6;
+  string target = 7;
+  bytes parameters_json = 8;
+  repeated string secret_refs = 9;
+  string rationale = 10;
+  string parent_event_id = 11;
+  string correlation_id = 12;
+}
+
+message ActionResult {
+  string proposal_id = 1;
+  string decision_id = 2;
+  string approval_id = 3;
+  string status = 4;
+  bytes output_json = 5;
+  string error_code = 6;
+  string error_message = 7;
+  uint64 fuel_consumed = 8;
+  uint64 peak_memory_bytes = 9;
+  uint64 disk_bytes_written = 10;
+  int64 duration_ns = 11;
+}
+
+message ApprovalTicket {
+  string approval_id = 1;
+  string tenant_id = 2;
+  string vertical_id = 3;
+  string decision_id = 4;
+  string action_hash = 5;
+  string nonce = 6;
+  string state = 7;
+  ActionProposal proposal = 8;
+  string requested_by = 9;
+  string resolved_by = 10;
+  string reason = 11;
+  int64 created_at_unix_ns = 12;
+  int64 expires_at_unix_ns = 13;
+  int64 resolved_at_unix_ns = 14;
+}
+
+message AuditEntry {
+  uint64 seq = 1;
+  string id = 2;
+  int64 timestamp_unix_ns = 3;
+  string prev_hash = 4;
+  string entry_hash = 5;
+  string signature = 6;
+  string tenant_id = 7;
+  string vertical_id = 8;
+  string principal_id = 9;
+  string principal_role = 10;
+  string kind = 11;
+  string decision_id = 12;
+  string approval_id = 13;
+  string action_hash = 14;
+  string summary = 15;
+  bytes payload_json = 16;
+  string parent_event_id = 17;
+  string correlation_id = 18;
+}
+
+message TelemetryEvent {
+  string id = 1;
+  string tenant_id = 2;
+  string vertical_id = 3;
+  string kind = 4;
+  int64 timestamp_unix_ns = 5;
+  string event_id = 6;
+  string proposal_id = 7;
+  string decision_id = 8;
+  bytes details_json = 9;
+}
+
+message HealthStatus {
+  bool running = 1;
+  string tenant_id = 2;
+  string vertical_id = 3;
+  bool airgap_mode = 4;
+  bool audit_valid = 5;
+  uint64 audit_entries = 6;
+  string cognitive_circuit = 7;
+}

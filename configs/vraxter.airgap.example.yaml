@@ -1,0 +1,117 @@
+# Vraxter Core — Airgap-Ready Local Inference (vLLM Guided Decoding) Example
+# Zero external DNS queries; local endpoints must be literal private/loopback IPs.
+tenant_id: default
+vertical_id: airgap-sentinel
+display_name: "Airgap On-Premise Sentinel"
+
+ooda:
+  max_parallel_actions: 4
+
+state_limits:
+  max_entities: 512
+  max_recent_events: 256
+  max_entity_bytes: 4096
+
+fast_path_rules:
+  - id: contain-critical-imds
+    event_kind: imds_probe
+    expression: 'event.payload.severity == "critical"'
+    action_kind: wasm_skill
+    target: contain-host
+    priority: 100
+    escalate_cognitive: false
+
+  - id: escalate-anomalous-lateral
+    event_kind: lateral_movement
+    expression: 'event.payload.severity == "high"'
+    escalate_cognitive: true
+    priority: 80
+
+cognitive:
+  enabled: true
+  provider: vllm
+  model: "Qwen/Qwen2.5-7B-Instruct"
+  # Literal IP mandatory under airgap_mode (Zero-DNS invariant).
+  base_url: "http://127.0.0.1:8000"
+  allow_private_endpoint: true
+  request_timeout: 20s
+  max_tokens_per_cycle: 2048
+  token_window_budget: 32000
+  token_window_duration: 1h
+  circuit_breaker:
+    failure_threshold: 3
+    reset_timeout: 30s
+    half_open_probes: 1
+    max_retries: 2
+    base_backoff: 200ms
+    max_backoff: 2s
+  vllm:
+    guided_decoding: true
+    seed: 42
+    top_p: 0.9
+
+security:
+  airgap_mode: true
+  require_signed_config: false
+  # Replace with your organization's 64-char hex Ed25519 public key(s).
+  trusted_skill_pub_keys: []
+  rbac:
+    bindings:
+      - principal_id: sec-admin
+        tenant_id: default
+        vertical_id: airgap-sentinel
+        role: security_admin
+      - principal_id: local-operator
+        tenant_id: default
+        vertical_id: airgap-sentinel
+        role: operator
+      - principal_id: auditor
+        tenant_id: default
+        vertical_id: airgap-sentinel
+        role: viewer
+  policy:
+    default_effect: deny
+    rules:
+      - id: allow-contain-host-hitl
+        description: "require human approval before executing host containment WASM skill"
+        effect: require_approval
+        allowed_roles:
+          - operator
+          - security_admin
+        action_kinds:
+          - wasm_skill
+        targets:
+          - contain-host
+        require_approval_ttl: 5m
+        rate_limit:
+          requests: 20
+          window: 1m
+        max_concurrency: 2
+  network:
+    default_mode: none
+  crypto:
+    sqlite_path: "/var/lib/vraxter/state.db"
+    audit_jsonl_path: "/var/lib/vraxter/audit.jsonl"
+    audit_max_file_bytes: 10485760
+    audit_max_backups: 5
+    sandbox_work_dir: "/var/lib/vraxter/sandbox"
+
+default_sandbox_limits:
+  max_fuel: 5000000
+  max_memory_pages: 64
+  timeout: 10s
+  max_disk_bytes: 1048576
+  max_files: 16
+  max_file_bytes: 262144
+  max_stdout_bytes: 65536
+  max_stderr_bytes: 16384
+
+transport:
+  uds:
+    enabled: true
+    socket_path: "/run/vraxter/vraxterd.sock"
+    file_mode: 0o600
+  mtls:
+    enabled: false
+  max_recv_msg_bytes: 4194304
+  max_send_msg_bytes: 4194304

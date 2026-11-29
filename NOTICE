@@ -1,0 +1,61 @@
+Vraxter Core
+Copyright 2026 Vraxter LLC. All rights reserved.
+
+This product includes software developed by Vraxter LLC (https://vraxter.io).
+
+Vraxter Core is dual-licensed under the GNU Affero General Public License v3.0
+(with the Vraxter Protocol & Interface Exception under Apache License 2.0 for
+api/proto/vraxter/v1/ and pkg/api/v1/) and a Vraxter LLC Commercial License.
+See the LICENSE file in the root of this repository for complete terms.
+
+================================================================================
+THIRD-PARTY DIRECT DEPENDENCIES (from go.mod)
+================================================================================
+
+This distribution compiles against the following third-party open-source Go
+modules (exact direct dependencies declared in go.mod):
+
+1. cel.dev/cel-go v0.33.4
+   License: Apache License 2.0
+   Source:  https://github.com/google/cel-go
+
+2. github.com/google/uuid v1.6.0
+   License: BSD 3-Clause License
+   Source:  https://github.com/google/uuid
+
+3. github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
+   License: Apache License 2.0
+   Source:  https://github.com/santhosh-tekuri/jsonschema
+
+4. github.com/tetratelabs/wazero v1.12.0
+   License: Apache License 2.0
+   Source:  https://github.com/tetratelabs/wazero
+
+5. go.yaml.in/yaml/v3 v3.0.4
+   License: MIT License and Apache License 2.0
+   Source:  https://github.com/yaml/go-yaml
+
+6. golang.org/x/sys v0.50.0
+   License: BSD 3-Clause License
+   Source:  https://cs.opensource.google/go/x/sys
+
+7. golang.org/x/term v0.48.0
+   License: BSD 3-Clause License
+   Source:  https://cs.opensource.google/go/x/term
+
+8. google.golang.org/grpc v1.85.0
+   License: Apache License 2.0
+   Source:  https://github.com/grpc/grpc-go
+
+9. google.golang.org/protobuf v1.36.12
+   License: BSD 3-Clause License
+   Source:  https://github.com/protocolbuffers/protobuf-go
+
+10. modernc.org/sqlite v1.63.0
+    License: BSD 3-Clause License (translated from Public Domain SQLite C source)
+    Source:  https://gitlab.com/cznic/sqlite
+
+All transitive dependencies recorded in go.mod and go.sum are governed by their
+respective permissive open-source licenses (Apache-2.0, BSD-3-Clause, or MIT)
+and remain fully compatible with both GNU AGPLv3 and Vraxter LLC commercial
+distributions.
