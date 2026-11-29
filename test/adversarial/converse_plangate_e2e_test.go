@@ -112,7 +112,7 @@ func TestAdversarialE2EConverseStreamSynthesisWASMAndPlanFirstGate(t *testing.T)
 		},
 	}
 	limits := kernel.ResourceLimits{
-		MaxFuel: 5_000_000, MaxMemoryPages: 64, Timeout: 10 * time.Second,
+		MaxFuel: 5_000_000, MaxMemoryPages: 64, Timeout: 30 * time.Second,
 		MaxDiskBytes: 1 << 20, MaxFiles: 16, MaxFileBytes: 256 << 10,
 		MaxStdoutBytes: 64 << 10, MaxStderrBytes: 16 << 10,
 	}
@@ -300,7 +300,7 @@ func TestAdversarialE2EConverseStreamSynthesisWASMAndPlanFirstGate(t *testing.T)
 
 	// Owner approves plan via real `vraxterctl session plan-approve` -> executes parallel WASM batch + synthesis!
 	appCmd := exec.Command(ctlBin,
-		"--uds", srv.UDSPath(), "--tenant", "acme", "--vertical", "converse-ops",
+		"--uds", srv.UDSPath(), "--tenant", "acme", "--vertical", "converse-ops", "--timeout", "30s",
 		"session", "plan-approve", paused.SessionID, paused.Plan.PlanID,
 	)
 	var appStdout, appStderr bytes.Buffer

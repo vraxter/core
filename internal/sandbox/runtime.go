@@ -50,9 +50,10 @@ type loadedSkill struct {
 // confined wazero instance with deterministic CPU Fuel, memory limits, timeout
 // cancellation, QuotaFS, offline JSON Schema Draft-07, and netshield hostcalls.
 type Runtime struct {
-	cfg    RuntimeConfig
-	mu     sync.RWMutex
-	skills map[string]*loadedSkill
+	cfg          RuntimeConfig
+	compileCache wazero.CompilationCache
+	mu           sync.RWMutex
+	skills       map[string]*loadedSkill
 }
 
 // NewRuntime constructs a clean-room WASM sandbox runtime.
@@ -61,8 +62,9 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		return nil, kernel.WrapError(kernel.ErrInvalidConfig, "NewRuntime", "sandbox work_dir is required")
 	}
 	return &Runtime{
-		cfg:    cfg,
-		skills: make(map[string]*loadedSkill),
+		cfg:          cfg,
+		compileCache: wazero.NewCompilationCache(),
+		skills:       make(map[string]*loadedSkill),
 	}, nil
 }
 
@@ -172,7 +174,8 @@ func (r *Runtime) Invoke(ctx context.Context, tenantID, verticalID, name string,
 
 	rtCfg := wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(sk.manifest.Limits.MaxMemoryPages).
-		WithCloseOnContextDone(true)
+		WithCloseOnContextDone(true).
+		WithCompilationCache(r.compileCache)
 	rt := wazero.NewRuntimeWithConfig(execCtx, rtCfg)
 	defer func() { _ = rt.Close(context.Background()) }()
 
@@ -329,8 +332,10 @@ func (r *Runtime) prepareSkill(ctx context.Context, bundle kernel.SkillBundle) (
 		return nil, err
 	}
 
-	// Validate instrumented compilation cleanly in wazero before registering.
-	if _, err := rt.CompileModule(ctx, instrumented); err != nil {
+	// Validate instrumented compilation cleanly in wazero (warming CompilationCache with Invoke's exact config).
+	cachedRT := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(manifest.Limits.MaxMemoryPages).WithCloseOnContextDone(true).WithCompilationCache(r.compileCache))
+	defer func() { _ = cachedRT.Close(context.Background()) }()
+	if _, err := cachedRT.CompileModule(ctx, instrumented); err != nil {
 		return nil, kernel.WrapError(kernel.ErrInvalidInput, "prepareSkill", "wazero compile failed: "+err.Error())
 	}
 

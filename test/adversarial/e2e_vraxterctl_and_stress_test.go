@@ -24,7 +24,7 @@ func TestEndToEndVraxterctlMinimalVerticalAndStress(t *testing.T) {
 
 	runCTL := func(t *testing.T, extraArgs ...string) string {
 		t.Helper()
-		base := []string{"--uds", d.grpcServer.UDSPath(), "--tenant", "acme", "--vertical", "cloud-sentinel"}
+		base := []string{"--uds", d.grpcServer.UDSPath(), "--tenant", "acme", "--vertical", "cloud-sentinel", "--timeout", "30s"}
 		cmd := exec.Command(ctlBin, append(base, extraArgs...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {

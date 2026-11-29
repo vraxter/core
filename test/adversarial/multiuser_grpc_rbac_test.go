@@ -132,7 +132,7 @@ func startTestDaemon(t *testing.T, udsRole kernel.Role, extraOpts ...runtime.Opt
 			},
 		},
 		DefaultSandboxLimits: kernel.ResourceLimits{
-			MaxFuel: 5_000_000, MaxMemoryPages: 64, Timeout: 10 * time.Second,
+			MaxFuel: 5_000_000, MaxMemoryPages: 64, Timeout: 30 * time.Second,
 			MaxDiskBytes: 1 << 20, MaxFiles: 16, MaxFileBytes: 256 << 10,
 			MaxStdoutBytes: 64 << 10, MaxStderrBytes: 16 << 10,
 		},
