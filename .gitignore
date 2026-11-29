@@ -1,0 +1,49 @@
+# Compiled binaries & WebAssembly artifacts
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.wasm
+/vraxterd
+/vraxterctl
+/minimal-vertical
+/skill-echo
+/bin/
+/dist/
+
+# Go test coverage, profiling & temporary scratch files
+*.out
+*.cov
+*.prof
+*.pprof
+coverage.*
+$cov*
+$prof
+/llm
+/ooda_cov
+/policy
+/sandbox
+/storage
+
+# Local runtime state & cryptographic secrets (never commit!)
+*.db
+*.db-wal
+*.db-shm
+*.db.lock
+*.jsonl
+*.jsonl.*
+*.key
+*.sock
+/artifacts/
+/certs/
+
+# Local environment & IDE / OS files
+.env
+.env.*
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

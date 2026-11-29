@@ -1,0 +1,135 @@
+# Vraxter Core — Cloud / Hybrid Managed Deployment Example
+# Hardened mTLS 1.3 + multi-user UDS 0660 + bounded fan-out + explicit allowlist.
+tenant_id: acme
+vertical_id: cloud-sentinel
+display_name: "Cloud Exposure & Defense Sentinel"
+
+ooda:
+  max_parallel_actions: 8
+
+state_limits:
+  max_entities: 2048
+  max_recent_events: 512
+  max_entity_bytes: 4096
+
+fast_path_rules:
+  - id: fast-enrich-alert
+    event_kind: cloud_finding
+    expression: 'event.payload.severity == "high" || event.payload.severity == "critical"'
+    action_kind: wasm_skill
+    target: enrich-asset
+    priority: 100
+    escalate_cognitive: true
+
+  - id: fast-snapshot-forensics
+    event_kind: cloud_finding
+    expression: 'event.payload.severity == "critical"'
+    action_kind: wasm_skill
+    target: collect-forensics
+    priority: 90
+
+cognitive:
+  enabled: true
+  provider: openai
+  model: "gpt-4.1-mini"
+  # Seeded via: vraxterd --seed-secret acme/cloud-sentinel/OPENAI_API_KEY=...
+  api_key_secret_ref: "OPENAI_API_KEY"
+  request_timeout: 20s
+  max_tokens_per_cycle: 4096
+  token_window_budget: 100000
+  token_window_duration: 1h
+  circuit_breaker:
+    failure_threshold: 3
+    reset_timeout: 30s
+    half_open_probes: 1
+    max_retries: 2
+    base_backoff: 250ms
+    max_backoff: 3s
+
+security:
+  airgap_mode: false
+  require_signed_config: false
+  trusted_skill_pub_keys: []
+  rbac:
+    bindings:
+      - principal_id: sec-admin
+        tenant_id: acme
+        vertical_id: cloud-sentinel
+        role: security_admin
+      - principal_id: soc-operator
+        tenant_id: acme
+        vertical_id: cloud-sentinel
+        role: operator
+      - principal_id: compliance-viewer
+        tenant_id: acme
+        vertical_id: cloud-sentinel
+        role: viewer
+  policy:
+    default_effect: deny
+    rules:
+      - id: allow-read-only-enrichment
+        description: "auto-allow bounded parallel read-only enrichment skills"
+        effect: allow
+        allowed_roles:
+          - operator
+          - security_admin
+        action_kinds:
+          - wasm_skill
+        targets:
+          - enrich-asset
+          - collect-forensics
+        rate_limit:
+          requests: 60
+          window: 1m
+        max_concurrency: 4
+      - id: hitl-remediate-workload
+        description: "require human approval for mutating cloud remediation"
+        effect: require_approval
+        allowed_roles:
+          - operator
+          - security_admin
+        action_kinds:
+          - wasm_skill
+        targets:
+          - remediate-workload
+        require_approval_ttl: 10m
+        max_concurrency: 2
+  network:
+    default_mode: allowlist
+    allowed_domains:
+      - "api.openai.com"
+    allowed_ports:
+      - 443
+  crypto:
+    sqlite_path: "/var/lib/vraxter/acme/state.db"
+    audit_jsonl_path: "/var/lib/vraxter/acme/audit.jsonl"
+    audit_max_file_bytes: 10485760
+    audit_max_backups: 10
+    sandbox_work_dir: "/var/lib/vraxter/acme/sandbox"
+
+default_sandbox_limits:
+  max_fuel: 5000000
+  max_memory_pages: 64
+  timeout: 15s
+  max_disk_bytes: 2097152
+  max_files: 32
+  max_file_bytes: 524288
+  max_stdout_bytes: 131072
+  max_stderr_bytes: 32768
+
+transport:
+  uds:
+    enabled: true
+    socket_path: "/run/vraxter/vraxterd.sock"
+    file_mode: 0o660
+    group_name: "vraxter"
+  mtls:
+    enabled: true
+    listen_addr: "0.0.0.0:8443"
+    server_cert_path: "/etc/vraxter/certs/server.crt"
+    server_key_path: "/etc/vraxter/certs/server.key"
+    client_ca_path: "/etc/vraxter/certs/ca.crt"
+    # TLS 1.3 (0x0304 = 772) enforced unconditionally.
+    min_tls_version: 772
+  max_recv_msg_bytes: 4194304
+  max_send_msg_bytes: 4194304

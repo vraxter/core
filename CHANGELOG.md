@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to **Vraxter Core** (`github.com/vraxter/core`) are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [1.0.0] - 2026-11-29
+
+Initial production release of **Vraxter Core** — the sovereign, headless, pure-Go (`CGO_ENABLED=0`) execution-trust kernel.
+
+### Added — Core Architecture & Public API Stability
+
+- **Stable Public Contracts (`pkg/kernel` & `pkg/api/v1`):**
+  - Frozen stdlib-only core contracts in `pkg/kernel` (`Event`, `ActionProposal`, `ActionResult`, `PolicyDecision`, `ApprovalTicket`, `AuditEntry`, `SkillManifest`, `ResourceLimits`, `Session`, `ExecutionPlan`, `ConverseProgressEvent`, `TopologySnapshot`, `Playbook`, `ArtifactSpec`, `ArtifactOutput`, and typed sentinel errors).
+  - Frozen `vraxter.v1` Protocol Buffer wire contracts in `api/proto/v1` (`pkg/api/v1`) covering 6 segregated gRPC services (`ConfigService`, `EventService`, `ApprovalService`, `SkillService`, `AuditService`, `SessionService`) and 23 unary/streaming RPCs under the Apache-2.0 Protocol & Interface Exception.
+- **Dual-Path OODA Engine (`internal/ooda`):**
+  - Bounded `Fast-Path` (precompiled non-Turing-complete CEL rules executing in `< 1 ms` with zero LLM calls) paired with an isolated `Cognitive Slow-Path` (`StructuredDecider`, `TokenBudget`, and panic-safe, epoch-guarded `CircuitBreaker`).
+  - Idempotent, race-free `Engine.Start`/`Stop` lifecycle (`sync.Once` + parameter-bound worker queues + clean drain) and `BoundedProjector` sliding-window state isolation.
+- **Conversational Execution, Planning & Operational Memory:**
+  - Encrypted collaborative multi-participant sessions (`sessions`, `session_participants`, `session_turns`) with per-session ACL (`owner`, `collaborator`, `observer`), optimistic concurrency (`expected_seq`), and server-authoritative RBAC ceilings.
+  - Real-time streaming natural-language orchestration (`Converse` / `ConverseStream`) with `PlanGate` (`auto`, `smart`, `plan_first`), JCS SHA-256 `plan_hash` pinning, active-session state enforcement, and atomic `ResolvePlan` transitions.
+  - Live asset topology graph (`TopologyStore`) with SHA-256 drift detection, bounded BFS blast radius traversal, and `< 1 ms` CEL oracle functions (`has_drifted(node_id)`, `is_public(node_id)`).
+  - Offline SQLite FTS5 episodic runbook memory (`PlaybookStore`) with AES-256-GCM encrypted resolutions, tag redaction, and session-to-playbook promotion.
+  - Pure-Go `ScheduledEventSource` (interval and daily UTC ticks, CSPRNG jitter, atomic overlap prevention) and confined, symlink-safe, audit-before-rename `ArtifactWriter`.
+- **Headless Binaries & Bootstrap (`cmd/vraxterd`, `cmd/vraxterctl`, `pkg/bootstrap`):**
+  - Standalone `vraxterd` daemon (`init` interactive/non-interactive wizard + `run`) with immediate post-build heap zeroization of root keys and seeded secrets.
+  - UI-agnostic `pkg/bootstrap` state machine supporting `airgap`, `cloud`, and `deterministic` profiles, generating Ed25519-signed `config.yaml`, `0600`/owner-DACL key artifacts, and complete local mTLS 1.3 PKI bundles (`ca.crt`, `server.crt`/`server.key`, and SPIFFE `security_admin` `client.crt`/`client.key`).
+  - Disposable, zero-internal diagnostic CLI (`vraxterctl`) communicating strictly over `pkg/api/v1` via UDS or mTLS 1.3.
+
+### Security — Hardened Defense-in-Depth Controls
+
+- **Fail-Closed *Audit-Before-Act* Forensic Ledger (`internal/audit`, `internal/crypto`):**
+  - Dual-sink atomic persistence combining SQLite WAL (`synchronous=FULL`, `_txlock=immediate`) and rotating `fsync()`-enforced JSONL with crash-recovery tail reconciliation, `pendingJSONL` idempotent retry tracking, dirty-rollback recovery, and a symmetric 4 MiB line ceiling enforced prior to SQLite commit.
+  - Exact RFC 8785 (JCS) canonicalization preserving full 64-bit `int64`/`uint64` nanosecond timestamp precision (`timestamp_ns`), SHA-256 hash chaining, Ed25519 digital signatures, dual-layer regex + live-secret redaction, and standalone offline verification (`runtime.VerifyAuditOffline`).
+- **Deterministic WebAssembly Sandbox (`internal/sandbox`):**
+  - Pure-Go `wazero` execution with mandatory Ed25519 + SHA-256 bundle verification, rejection of conflicting `Manifest`/`RawManifest` pairs, static import allowlist (29 `wasi_snapshot_preview1` calls + `vraxter_host.{http_request,tcp_probe,tls_probe}`), `wasmSecTable` bounds (`<= 16` tables, `<= 10,000` elements), hard `MaxMemoryPages <= 65536` ceiling, and pre-instrumentation compilation validation blocking guest access to reserved fuel globals.
+  - Deterministic bytecode CPU Fuel metering across control-flow blocks, high-cost bounded `table.grow`, and dynamic length-proportional fuel deduction (`baseCost + n/chunk`) on bulk memory (`memory.fill`, `memory.copy`, `memory.init`) and bulk table operations.
+  - Inode-tracked `QuotaFS` preventing open-FD unlink/rename quota bypasses, read-only `O_TRUNC` resets, Windows/macOS case aliasing, reserved Windows device names (`CON `), and concurrent accounting races.
+  - Domain-bound blind `SecretBroker` requiring `https://` for non-loopback `SecretHeaders`, lowercase header normalization, and response/stdout scrubbing.
+- **Zero-DNS Anti-SSRF Network Containment (`internal/netshield`):**
+  - Mandatory vertical-to-skill `Security.Network` intersection (blocking skill egress whenever vertical policy denies domain, CIDR, or port) and strict isolation of `PinnedLocal` inference endpoints from untrusted skills.
+  - Single-resolution DNS pinning, rebinding detection, unconditional Cloud IMDS blocking, IPv6 Zone ID rejection (`fd00:ec2::254%eth0`), and default blocking of RFC 1918/ULA/loopback and IPv6 transition ranges (`64:ff9b::/96`, `64:ff9b:1::/48`, `::ffff:0:0:0/96`, `2002::/16`, `2001::/32`, `100::/64`, `fec0::/10`).
+- **Encrypted Storage & Key Hierarchy (`internal/storage`, `internal/crypto`):**
+  - RFC 5869 HKDF-SHA256 key derivation (`KeyRing`) protected by `RWMutex` against close races with explicit memory zeroization and domain-separated sub-keys (`db-field-encryption`, `audit-signing`, `backup-sealing`).
+  - Versioned AES-256-GCM envelopes with mandatory table/column/tenant/vertical/row AAD across all 6 encrypted SQLite tables (`secrets`, `approvals`, `session_turns`, `execution_plans`, `asset_nodes`, `playbooks`) and OS-level exclusive database locks (`flock` / `LockFileEx`).
+- **Governance, RBAC & Cross-Platform Transport (`internal/policy`, `internal/transport`):**
+  - Default-deny CEL `PolicyGate`, mandatory HITL quarantine for `ephemeral` skills, constant-time 32-byte CSPRNG approval nonces, canonical `ActionHash` verification, re-evaluation of hot-reloaded `EffectDeny` rules on `ResolveApproval`, and CEL pre-compilation prior to `AUDIT_CONFIG_CHANGED`.
+  - Default-deny gRPC interceptors across all 23 RPCs, strict daemon-scope isolation (`GetHealth`, `GetConfig`, `VerifyChain`), mTLS 1.3 with SPIFFE/X.509 identity extraction, and kernel-verified UDS PeerCred across Linux (`SO_PEERCRED`), macOS (`LOCAL_PEERCRED`), and Windows (`WSAIoctl(SIO_AF_UNIX_GETPEERPID)` + `OpenProcessToken` + owner-only inheritable DACLs).
+
+### Supported Platforms
+
+Pure-Go (`CGO_ENABLED=0`) static builds verified for:
+- `linux/amd64`
+- `linux/arm64`
+- `darwin/arm64`
+- `windows/amd64`
+- `wasip1/wasm` (WASM skill compilation target)

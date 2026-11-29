@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service SkillService {
+  rpc InspectSkill(InspectSkillRequest) returns (InspectSkillResponse);
+  rpc VerifySkill(VerifySkillRequest) returns (VerifySkillResponse);
+  rpc LoadBundle(LoadBundleRequest) returns (LoadBundleResponse);
+}
+
+message SkillInfo {
+  string name = 1;
+  string version = 2;
+  string tenant_id = 3;
+  string vertical_id = 4;
+  string trust_tier = 5;
+  string wasm_sha256 = 6;
+  int64 loaded_at_unix_ns = 7;
+}
+
+message InspectSkillRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string name = 3;
+}
+
+message InspectSkillResponse {
+  SkillInfo skill = 1;
+}
+
+message VerifySkillRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  bytes manifest_json = 3;
+  bytes wasm_bytes = 4;
+}
+
+message VerifySkillResponse {
+  bool valid = 1;
+  string reason = 2;
+}
+
+message LoadBundleRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  bytes manifest_json = 3;
+  bytes wasm_bytes = 4;
+}
+
+message LoadBundleResponse {
+  SkillInfo skill = 1;
+}

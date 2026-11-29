@@ -1,0 +1,210 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+import "vraxter/v1/common.proto";
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service SessionService {
+  rpc CreateSession(CreateSessionRequest) returns (CreateSessionResponse);
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+  rpc AppendTurn(AppendTurnRequest) returns (AppendTurnResponse);
+  rpc ShareSession(ShareSessionRequest) returns (ShareSessionResponse);
+  rpc RevokeParticipant(RevokeParticipantRequest) returns (RevokeParticipantResponse);
+  rpc CloseSession(CloseSessionRequest) returns (CloseSessionResponse);
+  rpc Converse(ConverseRequest) returns (ConverseResponse);
+  rpc ConverseStream(ConverseRequest) returns (stream ConverseProgressEvent);
+  rpc ResolvePlan(ResolvePlanRequest) returns (stream ConverseProgressEvent);
+}
+
+message SessionParticipant {
+  string session_id = 1;
+  string principal = 2;
+  string access_level = 3;
+  string granted_by = 4;
+  int64 granted_at_unix_ns = 5;
+}
+
+message SessionTurn {
+  string session_id = 1;
+  uint64 turn_seq = 2;
+  string author_principal = 3;
+  string author_role = 4;
+  string kind = 5;
+  string content = 6;
+  int64 created_at_unix_ns = 7;
+}
+
+message Session {
+  string session_id = 1;
+  string tenant_id = 2;
+  string vertical_id = 3;
+  string correlation_id = 4;
+  string title = 5;
+  string owner_principal = 6;
+  string status = 7;
+  uint64 next_seq = 8;
+  int32 max_turns = 9;
+  int64 expires_at_unix_ns = 10;
+  int64 created_at_unix_ns = 11;
+  int64 updated_at_unix_ns = 12;
+  repeated SessionParticipant participants = 13;
+  repeated SessionTurn turns = 14;
+}
+
+message CreateSessionRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string correlation_id = 3;
+  string title = 4;
+  int32 max_turns = 5;
+  int64 ttl_ns = 6;
+}
+
+message CreateSessionResponse {
+  Session session = 1;
+}
+
+message GetSessionRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string session_id = 3;
+  int32 last_turns = 4;
+}
+
+message GetSessionResponse {
+  Session session = 1;
+}
+
+message ListSessionsRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+}
+
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+}
+
+message AppendTurnRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string session_id = 3;
+  string kind = 4;
+  string content = 5;
+  optional uint64 expected_seq = 6;
+}
+
+message AppendTurnResponse {
+  SessionTurn turn = 1;
+}
+
+message ShareSessionRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string session_id = 3;
+  string target_principal = 4;
+  string target_tenant_id = 5;
+  string target_vertical_id = 6;
+  string target_global_role = 7;
+  string access_level = 8;
+}
+
+message ShareSessionResponse {
+  SessionParticipant participant = 1;
+}
+
+message RevokeParticipantRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string session_id = 3;
+  string target_principal = 4;
+}
+
+message RevokeParticipantResponse {
+  bool revoked = 1;
+}
+
+message CloseSessionRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string session_id = 3;
+}
+
+message CloseSessionResponse {
+  Session session = 1;
+}
+
+message PlannedStep {
+  int32 step_index = 1;
+  string kind = 2;
+  string target = 3;
+  string specialist_id = 4;
+  bool requires_hitl = 5;
+  string rationale = 6;
+}
+
+message ExecutionPlan {
+  string plan_id = 1;
+  string session_id = 2;
+  uint64 turn_seq = 3;
+  string correlation_id = 4;
+  string plan_hash = 5;
+  string summary = 6;
+  repeated PlannedStep steps = 7;
+  string status = 8;
+  int64 created_at_unix_ns = 9;
+}
+
+message ConverseRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string session_id = 3;
+  string message = 4;
+  string model_profile_override = 5;
+  string plan_mode = 6;
+}
+
+message ArtifactOutput {
+  string artifact_id = 1;
+  string filename = 2;
+  string media_type = 3;
+  string sha256 = 4;
+  int64 byte_size = 5;
+  string storage_path = 6;
+  int64 created_at_unix_ns = 7;
+}
+
+message ConverseResponse {
+  string session_id = 1;
+  uint64 turn_seq = 2;
+  string correlation_id = 3;
+  string assistant_message = 4;
+  repeated ActionResult executed_actions = 5;
+  repeated ApprovalTicket pending_approvals = 6;
+  ExecutionPlan plan = 7;
+  repeated ArtifactOutput artifacts = 8;
+}
+
+message ResolvePlanRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string session_id = 3;
+  string plan_id = 4;
+  bool approved = 5;
+}
+
+message ConverseProgressEvent {
+  string session_id = 1;
+  uint64 turn_seq = 2;
+  string correlation_id = 3;
+  string stage = 4;
+  int32 step_index = 5;
+  int32 total_steps = 6;
+  string target = 7;
+  string detail = 8;
+  int64 duration_ms = 9;
+  ExecutionPlan plan = 10;
+  ConverseResponse final_response = 11;
+}

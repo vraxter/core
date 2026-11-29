@@ -1,0 +1,10 @@
+version: v2
+plugins:
+  - local: protoc-gen-go
+    out: pkg/api/v1
+    opt:
+      - module=github.com/vraxter/core/pkg/api/v1
+  - local: protoc-gen-go-grpc
+    out: pkg/api/v1
+    opt:
+      - module=github.com/vraxter/core/pkg/api/v1

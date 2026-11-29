@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+import "vraxter/v1/common.proto";
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service AuditService {
+  rpc QueryAudit(QueryAuditRequest) returns (QueryAuditResponse);
+  rpc VerifyChain(VerifyChainRequest) returns (VerifyChainResponse);
+}
+
+message QueryAuditRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string kind = 3;
+  uint64 after_seq = 4;
+  int32 limit = 5;
+}
+
+message QueryAuditResponse {
+  repeated AuditEntry entries = 1;
+}
+
+message VerifyChainRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+}
+
+message VerifyChainResponse {
+  bool valid = 1;
+  uint64 entries_checked = 2;
+  uint64 first_seq = 3;
+  uint64 last_seq = 4;
+  string last_hash = 5;
+  uint64 broken_at_seq = 6;
+  string failure_reason = 7;
+  bool dual_sink_consistent = 8;
+}

@@ -1,0 +1,94 @@
+package transport
+
+import (
+	"context"
+	"encoding/json"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	vraxterv1 "github.com/vraxter/core/pkg/api/v1"
+	"github.com/vraxter/core/pkg/kernel"
+)
+
+type skillService struct {
+	vraxterv1.UnimplementedSkillServiceServer
+	backend Backend
+}
+
+func (s *skillService) InspectSkill(ctx context.Context, req *vraxterv1.InspectSkillRequest) (*vraxterv1.InspectSkillResponse, error) {
+	if req.GetName() == "" {
+		return nil, status.Error(codes.InvalidArgument, "skill name is required")
+	}
+	_, tenant, vertical, err := authorizeScope(ctx, s.backend, "/vraxter.v1.SkillService/InspectSkill", req.GetTenantId(), req.GetVerticalId())
+	if err != nil {
+		return nil, err
+	}
+	info, err := s.backend.InspectSkill(ctx, tenant, vertical, req.GetName())
+	if err != nil {
+		return nil, mapKernelError(err)
+	}
+	return &vraxterv1.InspectSkillResponse{Skill: skillInfoToProto(info)}, nil
+}
+
+func (s *skillService) VerifySkill(ctx context.Context, req *vraxterv1.VerifySkillRequest) (*vraxterv1.VerifySkillResponse, error) {
+	_, tenant, vertical, err := authorizeScope(ctx, s.backend, "/vraxter.v1.SkillService/VerifySkill", req.GetTenantId(), req.GetVerticalId())
+	if err != nil {
+		return nil, err
+	}
+	bundle, err := decodeSkillBundle(req.GetManifestJson(), req.GetWasmBytes(), tenant, vertical)
+	if err != nil {
+		return &vraxterv1.VerifySkillResponse{Valid: false, Reason: err.Error()}, nil
+	}
+	if err := s.backend.VerifySkill(ctx, bundle); err != nil {
+		return &vraxterv1.VerifySkillResponse{Valid: false, Reason: err.Error()}, nil
+	}
+	return &vraxterv1.VerifySkillResponse{Valid: true}, nil
+}
+
+func (s *skillService) LoadBundle(ctx context.Context, req *vraxterv1.LoadBundleRequest) (*vraxterv1.LoadBundleResponse, error) {
+	id, tenant, vertical, err := authorizeScope(ctx, s.backend, "/vraxter.v1.SkillService/LoadBundle", req.GetTenantId(), req.GetVerticalId())
+	if err != nil {
+		return nil, err
+	}
+	bundle, err := decodeSkillBundle(req.GetManifestJson(), req.GetWasmBytes(), tenant, vertical)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	info, err := s.backend.LoadSkill(ctx, scopedPrincipal(id, tenant, vertical), bundle)
+	if err != nil {
+		return nil, mapKernelError(err)
+	}
+	return &vraxterv1.LoadBundleResponse{Skill: skillInfoToProto(info)}, nil
+}
+
+func decodeSkillBundle(rawManifest, wasmBytes []byte, expectedTenant, expectedVertical string) (kernel.SkillBundle, error) {
+	if len(rawManifest) == 0 || len(wasmBytes) == 0 {
+		return kernel.SkillBundle{}, kernel.WrapError(kernel.ErrInvalidInput, "decodeSkillBundle", "manifest_json and wasm_bytes are required")
+	}
+	var m kernel.SkillManifest
+	if err := json.Unmarshal(rawManifest, &m); err != nil {
+		return kernel.SkillBundle{}, kernel.WrapError(kernel.ErrInvalidInput, "decodeSkillBundle", "invalid manifest JSON")
+	}
+	m.Normalize()
+	if m.TenantID != expectedTenant || m.VerticalID != expectedVertical {
+		return kernel.SkillBundle{}, kernel.WrapError(kernel.ErrPermissionDenied, "decodeSkillBundle", "bundle manifest tenant/vertical mismatch")
+	}
+	return kernel.SkillBundle{
+		Manifest:    m,
+		RawManifest: rawManifest,
+		WasmBytes:   wasmBytes,
+	}, nil
+}
+
+func skillInfoToProto(info kernel.SkillInfo) *vraxterv1.SkillInfo {
+	return &vraxterv1.SkillInfo{
+		Name:           info.Name,
+		Version:        info.Version,
+		TenantId:       info.TenantID,
+		VerticalId:     info.VerticalID,
+		TrustTier:      string(info.TrustTier),
+		WasmSha256:     info.WasmSHA256,
+		LoadedAtUnixNs: info.LoadedAt.UTC().UnixNano(),
+	}
+}

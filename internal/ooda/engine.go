@@ -1,0 +1,277 @@
+package ooda
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+
+	"github.com/vraxter/core/pkg/kernel"
+)
+
+const (
+	defaultFastQueueSize = 256
+	defaultSlowQueueSize = 64
+	defaultFastWorkers   = 2
+	defaultSlowWorkers   = 2
+)
+
+// EngineConfig controls worker pool concurrency and bounded backpressure queues.
+type EngineConfig struct {
+	FastQueueSize int
+	SlowQueueSize int
+	FastWorkers   int
+	SlowWorkers   int
+}
+
+// Engine runs the continuous OODA loop over bounded queues and separate Fast-Path
+// and Slow-Path worker pools with explicit backpressure and graceful shutdown.
+type Engine struct {
+	cfg    EngineConfig
+	router *DualPathRouter
+
+	mu        sync.Mutex
+	intakeMu  sync.RWMutex
+	slowMu    sync.RWMutex
+	sources   []kernel.EventSource
+	fastQueue chan kernel.Event
+	slowQueue chan slowPathJob
+	cancel    context.CancelFunc
+	stopOnce  *sync.Once
+	stopDone  chan struct{}
+	sourceWG  sync.WaitGroup
+	fastWG    sync.WaitGroup
+	slowWG    sync.WaitGroup
+	running   atomic.Bool
+	stopping  atomic.Bool
+}
+
+// NewEngine constructs an OODA Engine with explicit bounded worker pools.
+func NewEngine(router *DualPathRouter, cfg EngineConfig) (*Engine, error) {
+	if router == nil {
+		return nil, kernel.WrapError(kernel.ErrInvalidConfig, "NewEngine", "DualPathRouter is required")
+	}
+	if cfg.FastQueueSize <= 0 {
+		cfg.FastQueueSize = defaultFastQueueSize
+	}
+	if cfg.SlowQueueSize <= 0 {
+		cfg.SlowQueueSize = defaultSlowQueueSize
+	}
+	if cfg.FastWorkers <= 0 {
+		cfg.FastWorkers = defaultFastWorkers
+	}
+	if cfg.SlowWorkers <= 0 {
+		cfg.SlowWorkers = defaultSlowWorkers
+	}
+	return &Engine{
+		cfg:    cfg,
+		router: router,
+	}, nil
+}
+
+// RegisterEventSource registers an external vertical's EventSource before Start.
+func (e *Engine) RegisterEventSource(src kernel.EventSource) error {
+	if src == nil {
+		return kernel.WrapError(kernel.ErrInvalidInput, "Engine.RegisterEventSource", "EventSource cannot be nil")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.running.Load() {
+		return kernel.WrapError(kernel.ErrAlreadyRunning, "Engine.RegisterEventSource", "cannot register sources while running")
+	}
+	e.sources = append(e.sources, src)
+	return nil
+}
+
+// Start launches the Fast-Path workers, isolated Slow-Path workers, and all
+// registered EventSources.
+func (e *Engine) Start(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.running.Load() {
+		return kernel.WrapError(kernel.ErrAlreadyRunning, "Engine.Start", "OODA engine is already running")
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	fastQ := make(chan kernel.Event, e.cfg.FastQueueSize)
+	slowQ := make(chan slowPathJob, e.cfg.SlowQueueSize)
+	e.cancel = cancel
+	e.intakeMu.Lock()
+	e.fastQueue = fastQ
+	e.intakeMu.Unlock()
+	e.slowMu.Lock()
+	e.slowQueue = slowQ
+	e.slowMu.Unlock()
+	e.stopOnce = &sync.Once{}
+	e.stopDone = make(chan struct{})
+	e.stopping.Store(false)
+	e.running.Store(true)
+
+	for i := 0; i < e.cfg.SlowWorkers; i++ {
+		e.slowWG.Add(1)
+		go e.runSlowWorker(runCtx, slowQ)
+	}
+	for i := 0; i < e.cfg.FastWorkers; i++ {
+		e.fastWG.Add(1)
+		go e.runFastWorker(runCtx, fastQ)
+	}
+	for _, src := range e.sources {
+		source := src
+		e.sourceWG.Add(1)
+		go func() {
+			defer e.sourceWG.Done()
+			if err := source.Start(runCtx, func(ev kernel.Event) error {
+				return e.SubmitEvent(runCtx, ev)
+			}); err != nil && runCtx.Err() == nil {
+				e.router.pipeline.publishTelemetry(runCtx, kernel.TelemetryEvent{
+					TenantID:   kernel.NormalizeTenantID(source.TenantID()),
+					VerticalID: source.VerticalID(),
+					Kind:       kernel.TelemetryError,
+					Details:    mustMarshalJSON(map[string]any{"source": source.Name(), "error": err.Error()}),
+				})
+			}
+		}()
+	}
+	return nil
+}
+
+// SubmitEvent enqueues an event into the bounded Fast-Path queue with explicit
+// backpressure (fails fast instead of spawning unbounded goroutines).
+func (e *Engine) SubmitEvent(ctx context.Context, ev kernel.Event) error {
+	ev.Normalize()
+	if err := ev.Validate(); err != nil {
+		return err
+	}
+
+	e.intakeMu.RLock()
+	defer e.intakeMu.RUnlock()
+
+	if !e.running.Load() {
+		return kernel.WrapError(kernel.ErrNotRunning, "Engine.SubmitEvent", "OODA engine is not running")
+	}
+	if e.stopping.Load() || e.fastQueue == nil {
+		return kernel.WrapError(kernel.ErrShuttingDown, "Engine.SubmitEvent", "OODA engine is shutting down")
+	}
+
+	select {
+	case e.fastQueue <- ev.Clone():
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+		return kernel.WrapError(kernel.ErrRateLimited, "Engine.SubmitEvent", "OODA fast-path event queue full (backpressure)")
+	}
+}
+
+// ProcessEventSync executes the Fast-Path synchronously and optionally waits
+// for Slow-Path cognitive escalation to complete.
+func (e *Engine) ProcessEventSync(ctx context.Context, ev kernel.Event, waitCognitive bool) (FastPathOutcome, []kernel.ActionResult, error) {
+	outcome, job, err := e.router.HandleFastPath(ctx, ev)
+	if err != nil {
+		return outcome, nil, err
+	}
+	if job == nil {
+		return outcome, nil, nil
+	}
+	if waitCognitive {
+		cogRes, cogErr := e.router.HandleSlowPath(ctx, *job)
+		return outcome, cogRes, cogErr
+	}
+	e.enqueueSlowNonBlocking(ctx, *job)
+	return outcome, nil, nil
+}
+
+// Running reports whether the OODA engine is currently active.
+func (e *Engine) Running() bool { return e.running.Load() }
+
+// Stop stops all EventSources, drains queued Fast-Path and Slow-Path work, and
+// waits cleanly up to ctx's deadline. Concurrent calls are idempotent.
+func (e *Engine) Stop(ctx context.Context) error {
+	e.mu.Lock()
+	if !e.running.Load() || e.stopOnce == nil {
+		e.mu.Unlock()
+		return nil
+	}
+	e.stopping.Store(true)
+	once := e.stopOnce
+	done := e.stopDone
+	cancel := e.cancel
+	fastQ := e.fastQueue
+	slowQ := e.slowQueue
+	e.mu.Unlock()
+
+	once.Do(func() {
+		// 1. Signal EventSources to stop producing.
+		if cancel != nil {
+			cancel()
+		}
+		go func() {
+			e.sourceWG.Wait()
+			e.intakeMu.Lock()
+			close(fastQ)
+			e.intakeMu.Unlock()
+			e.fastWG.Wait()
+
+			e.slowMu.Lock()
+			close(slowQ)
+			e.slowMu.Unlock()
+			e.slowWG.Wait()
+
+			e.running.Store(false)
+			close(done)
+		}()
+	})
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (e *Engine) runFastWorker(ctx context.Context, fastQ <-chan kernel.Event) {
+	defer e.fastWG.Done()
+	for ev := range fastQ {
+		_, job, err := e.router.HandleFastPath(ctx, ev)
+		if err != nil {
+			e.router.pipeline.publishTelemetry(ctx, kernel.TelemetryEvent{
+				TenantID:   ev.TenantID,
+				VerticalID: ev.VerticalID,
+				Kind:       kernel.TelemetryError,
+				EventID:    ev.ID,
+				Details:    mustMarshalJSON(map[string]any{"stage": "fast_path", "error": err.Error()}),
+			})
+			continue
+		}
+		if job != nil {
+			e.enqueueSlowNonBlocking(ctx, *job)
+		}
+	}
+}
+
+func (e *Engine) runSlowWorker(ctx context.Context, slowQ <-chan slowPathJob) {
+	defer e.slowWG.Done()
+	for job := range slowQ {
+		_, _ = e.router.HandleSlowPath(ctx, job)
+	}
+}
+
+func (e *Engine) enqueueSlowNonBlocking(ctx context.Context, job slowPathJob) {
+	e.slowMu.RLock()
+	defer e.slowMu.RUnlock()
+
+	if e.stopping.Load() || e.slowQueue == nil {
+		return
+	}
+	select {
+	case e.slowQueue <- job:
+	default:
+		e.router.pipeline.publishTelemetry(ctx, kernel.TelemetryEvent{
+			TenantID:   job.event.TenantID,
+			VerticalID: job.event.VerticalID,
+			Kind:       kernel.TelemetryError,
+			EventID:    job.event.ID,
+			Details:    mustMarshalJSON(map[string]any{"stage": "cognitive", "error": "slow-path queue full (dropped cleanly without blocking fast-path)"}),
+		})
+	}
+}

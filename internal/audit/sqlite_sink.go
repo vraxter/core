@@ -1,0 +1,167 @@
+package audit
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/vraxter/core/internal/storage"
+	"github.com/vraxter/core/pkg/kernel"
+)
+
+// SQLiteSink persists and queries AuditEntry rows in SQLite WAL storage.
+type SQLiteSink struct {
+	db *storage.DB
+}
+
+// NewSQLiteSink wraps an open durable storage.DB.
+func NewSQLiteSink(db *storage.DB) (*SQLiteSink, error) {
+	if db == nil {
+		return nil, kernel.WrapError(kernel.ErrInvalidConfig, "NewSQLiteSink", "storage DB is required")
+	}
+	return &SQLiteSink{db: db}, nil
+}
+
+// InsertTx writes entry inside an active serialized WriteTx.
+func (s *SQLiteSink) InsertTx(ctx context.Context, tx *sql.Tx, entry kernel.AuditEntry) error {
+	const q = `
+INSERT INTO audit_entries (
+	seq, id, timestamp_ns, prev_hash, entry_hash, signature,
+	tenant_id, vertical_id, principal_id, principal_role,
+	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id, summary, payload_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	_, err := tx.ExecContext(
+		ctx, q,
+		entry.Seq,
+		entry.ID,
+		entry.Timestamp.UTC().UnixNano(),
+		entry.PrevHash,
+		entry.EntryHash,
+		entry.Signature,
+		entry.TenantID,
+		entry.VerticalID,
+		entry.PrincipalID,
+		string(entry.PrincipalRole),
+		string(entry.Kind),
+		entry.DecisionID,
+		entry.ApprovalID,
+		entry.ActionHash,
+		entry.ParentEventID,
+		entry.CorrelationID,
+		entry.Summary,
+		string(entry.Payload),
+	)
+	if err != nil {
+		return fmt.Errorf("insert audit entry seq=%d: %w", entry.Seq, err)
+	}
+	return nil
+}
+
+// Query filters forensic audit records strictly by tenant/vertical/kind/correlation/time/seq.
+func (s *SQLiteSink) Query(ctx context.Context, filter kernel.AuditFilter) ([]kernel.AuditEntry, error) {
+	var clauses []string
+	var args []any
+
+	if filter.TenantID != "" {
+		clauses = append(clauses, "tenant_id = ?")
+		args = append(args, kernel.NormalizeTenantID(filter.TenantID))
+	}
+	if filter.VerticalID != "" {
+		clauses = append(clauses, "vertical_id = ?")
+		args = append(args, strings.TrimSpace(filter.VerticalID))
+	}
+	if filter.Kind != "" {
+		clauses = append(clauses, "kind = ?")
+		args = append(args, string(filter.Kind))
+	}
+	if strings.TrimSpace(filter.CorrelationID) != "" {
+		clauses = append(clauses, "correlation_id = ?")
+		args = append(args, strings.TrimSpace(filter.CorrelationID))
+	}
+	if filter.Since != nil {
+		clauses = append(clauses, "timestamp_ns >= ?")
+		args = append(args, filter.Since.UTC().UnixNano())
+	}
+	if filter.Until != nil {
+		clauses = append(clauses, "timestamp_ns <= ?")
+		args = append(args, filter.Until.UTC().UnixNano())
+	}
+	if filter.AfterSeq > 0 {
+		clauses = append(clauses, "seq > ?")
+		args = append(args, filter.AfterSeq)
+	}
+
+	var qb strings.Builder
+	qb.WriteString(`SELECT seq, id, timestamp_ns, prev_hash, entry_hash, signature,
+	tenant_id, vertical_id, principal_id, principal_role,
+	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id, summary, payload_json
+FROM audit_entries`)
+	if len(clauses) > 0 {
+		qb.WriteString(" WHERE ")
+		qb.WriteString(strings.Join(clauses, " AND "))
+	}
+	qb.WriteString(" ORDER BY seq ASC")
+	if filter.Limit > 0 {
+		qb.WriteString(" LIMIT ?")
+		args = append(args, filter.Limit)
+	}
+
+	return queryEntriesFromSQL(ctx, s.db.SQL(), qb.String(), args...)
+}
+
+// ReadAll returns every audit entry from SQLite ordered by seq ASC.
+func (s *SQLiteSink) ReadAll(ctx context.Context) ([]kernel.AuditEntry, error) {
+	return ReadAllFromSQL(ctx, s.db.SQL())
+}
+
+// ReadAllFromSQL reads all audit entries from any *sql.DB (including read-only
+// offline handles opened by VerifyOffline).
+func ReadAllFromSQL(ctx context.Context, sqlDB *sql.DB) ([]kernel.AuditEntry, error) {
+	const q = `SELECT seq, id, timestamp_ns, prev_hash, entry_hash, signature,
+	tenant_id, vertical_id, principal_id, principal_role,
+	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id, summary, payload_json
+FROM audit_entries
+ORDER BY seq ASC`
+	return queryEntriesFromSQL(ctx, sqlDB, q)
+}
+
+func queryEntriesFromSQL(ctx context.Context, sqlDB *sql.DB, q string, args ...any) ([]kernel.AuditEntry, error) {
+	rows, err := sqlDB.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query audit_entries: %w", err)
+	}
+	defer rows.Close()
+
+	var entries []kernel.AuditEntry
+	for rows.Next() {
+		var (
+			e           kernel.AuditEntry
+			tsNano      int64
+			roleStr     string
+			kindStr     string
+			payloadText string
+		)
+		err := rows.Scan(
+			&e.Seq, &e.ID, &tsNano, &e.PrevHash, &e.EntryHash, &e.Signature,
+			&e.TenantID, &e.VerticalID, &e.PrincipalID, &roleStr,
+			&kindStr, &e.DecisionID, &e.ApprovalID, &e.ActionHash, &e.ParentEventID, &e.CorrelationID, &e.Summary, &payloadText,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("scan audit entry: %w", err)
+		}
+		e.Timestamp = time.Unix(0, tsNano).UTC()
+		e.PrincipalRole = kernel.Role(roleStr)
+		e.Kind = kernel.AuditEventKind(kindStr)
+		if payloadText != "" {
+			e.Payload = json.RawMessage(payloadText)
+		}
+		entries = append(entries, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate audit_entries: %w", err)
+	}
+	return entries, nil
+}
