@@ -249,9 +249,12 @@ func TestAdversarialE2EConverseStreamSynthesisWASMAndPlanFirstGate(t *testing.T)
 	if !strings.Contains(finalResp.GetAssistantMessage(), "Auditoría finalizada") {
 		t.Fatalf("expected synthesized Spanish summary, got %q", finalResp.GetAssistantMessage())
 	}
+	decider.mu.Lock()
+	catalog := append([]string(nil), decider.seenCatalog...)
+	decider.mu.Unlock()
 	for _, wantSkill := range []string{"audit-endpoints", "verify-certs", "remediate-cert"} {
-		if !slices.Contains(decider.seenCatalog, wantSkill) {
-			t.Fatalf("auto-discovered WASM skill %q missing from LLM catalog: %v", wantSkill, decider.seenCatalog)
+		if !slices.Contains(catalog, wantSkill) {
+			t.Fatalf("auto-discovered WASM skill %q missing from LLM catalog: %v", wantSkill, catalog)
 		}
 	}
 
