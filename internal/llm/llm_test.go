@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -342,9 +341,12 @@ func TestAirgapRejectsCloudProvidersAndAllowsLocalOllama(t *testing.T) {
 		}
 	}
 
-	// Local Ollama works cleanly under AirgapMode with literal IP:port and optional API key omitted.
+	// Local Ollama works cleanly under AirgapMode with bare host:port (auto-appends /v1/chat/completions)
+	// and optional API key omitted.
+	var seenPath string
 	ollamaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+		seenPath = r.URL.Path
+		if r.URL.Path != "/v1/chat/completions" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -356,7 +358,7 @@ func TestAirgapRejectsCloudProvidersAndAllowsLocalOllama(t *testing.T) {
 		Enabled:              true,
 		Provider:             config.LLMProviderOllama,
 		Model:                "llama3.2",
-		BaseURL:              ollamaSrv.URL + "/v1",
+		BaseURL:              ollamaSrv.URL,
 		AllowPrivateEndpoint: true,
 		RequestTimeout:       5 * time.Second,
 		MaxTokensPerCycle:    256,
@@ -368,8 +370,8 @@ func TestAirgapRejectsCloudProvidersAndAllowsLocalOllama(t *testing.T) {
 		t.Fatalf("NewDeciderFromConfig(ollama airgap): %v", err)
 	}
 	resp, err := decider.Decide(ctx, sampleCognitiveRequest())
-	if err != nil || len(resp.Proposals) != 0 {
-		t.Fatalf("Ollama Decide failed: resp=%+v err=%v", resp, err)
+	if err != nil || len(resp.Proposals) != 0 || seenPath != "/v1/chat/completions" {
+		t.Fatalf("Ollama Decide failed: resp=%+v path=%q err=%v", resp, seenPath, err)
 	}
 }
 

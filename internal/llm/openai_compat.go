@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -64,6 +65,9 @@ func newOpenAICompatClient(cfg openAICompatConfig) (*openAICompatClient, error) 
 		cfg.Validator = v
 	}
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if parsedURL, err := url.Parse(cfg.BaseURL); err == nil && (parsedURL.Path == "" || parsedURL.Path == "/") {
+		cfg.BaseURL += "/v1"
+	}
 	return &openAICompatClient{cfg: cfg}, nil
 }
 
@@ -287,8 +291,11 @@ func buildStructuredMessages(req kernel.CognitiveRequest) ([]chatMessage, error)
 	}
 	return []chatMessage{
 		{
-			Role:    "system",
-			Content: "You are a deterministic Vraxter security decision and synthesis module. Emit ONLY valid JSON conforming strictly to the vraxter_decision schema using exclusively targets listed in available_targets (mapping natural language intent to loaded skills/specialists). Populate assistant_message for the operator, set requires_synthesis=true when read-only skill outputs should be consolidated into a final answer, and when synthesis_results are present emit proposals=[] with a clear consolidated assistant_message.",
+			Role: "system",
+			Content: "You are a deterministic Vraxter security decision and synthesis module. Emit ONLY valid JSON conforming strictly to the vraxter_decision schema. " +
+				"RULES: (1) If synthesis_results is NOT present and the operator asks to run, audit, probe, scan, check, or remediate something covered by available_targets, you MUST emit one or more concrete items in proposals (NEVER claim an action was initiated with proposals=[]) using the exact action_kind and target from available_targets, filling parameters strictly according to that target's input_schema, and set requires_synthesis=true for read-only audit skills. " +
+				"(2) When synthesis_results IS present, emit proposals=[] and write a clear, accurate consolidated assistant_message summarizing the real execution outputs. " +
+				"(3) Only use targets explicitly listed in available_targets; never invent targets or parameters outside input_schema, and always set secret_refs=[] (or omit it) unless the target explicitly lists allowed_secret_refs.",
 		},
 		{
 			Role:    "user",
