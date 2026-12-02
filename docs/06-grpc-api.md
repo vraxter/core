@@ -1,6 +1,6 @@
 # 06 — gRPC API Reference (`vraxter.v1`)
 
-This document is the complete wire-level reference for the **6 gRPC services** and **23 RPCs** defined in `api/proto/vraxter/v1/` (generated Go package: `github.com/vraxter/core/pkg/api/v1`).
+This document is the complete wire-level reference for the **8 gRPC services** and **30 RPCs** defined in `api/proto/vraxter/v1/` (generated Go package: `github.com/vraxter/core/pkg/api/v1`).
 
 > **Licensing Note:** Under the Apache-2.0 **Protocol & Interface Exception** in [LICENSE](../LICENSE), external clients, UIs, SDKs, and integrations communicating with `vraxterd` using `api/proto/vraxter/v1/` and `pkg/api/v1/` are not subject to AGPL-3.0 copyleft requirements.
 
@@ -20,7 +20,7 @@ This document is the complete wire-level reference for the **6 gRPC services** a
 
 ---
 
-## 2. Complete RBAC Authorization Matrix (All 23 RPCs)
+## 2. Complete RBAC Authorization Matrix (All 30 RPCs)
 
 | Service | RPC Method | Streaming | `viewer` | `operator` | `security_admin` | Scope / Notes |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -35,6 +35,7 @@ This document is the complete wire-level reference for the **6 gRPC services** a
 | **`SkillService`** | `InspectSkill` | Unary | Allow | Allow | Allow | Read-only `SkillInfo` metadata |
 | | `VerifySkill` | Unary | Allow | Allow | Allow | Stateless Ed25519 + SHA-256 + import + limit check |
 | | `LoadBundle` | Unary | Deny | Deny | Allow | Commits `skill_loaded` / `skill_rejected` fail-closed |
+| | `ListSkills` | Unary | Allow | Allow | Allow | Lists loaded WASM skills in scope |
 | **`AuditService`** | `QueryAudit` | Unary | Allow | Allow | Allow | Paginated query (`kind`, `after_seq`, `limit`) |
 | | `VerifyChain` | Unary | Allow | Allow | Allow | Daemon-scoped full dual-sink cryptographic verification |
 | **`SessionService`** | `GetSession` | Unary | Allow | Allow | Allow | Requires session participant ACL |
@@ -47,6 +48,12 @@ This document is the complete wire-level reference for the **6 gRPC services** a
 | | `Converse` | Unary | Deny | Allow | Allow | Unary natural-language turn with `PlanGate` |
 | | `ConverseStream` | Server | Deny | Allow | Allow | Streams 9-stage `ConverseProgressEvent` + final response |
 | | `ResolvePlan` | Server | Deny | Allow | Allow | Approves/rejects persisted `ExecutionPlan`; streams execution |
+| **`TopologyService`** | `UpsertSnapshot` | Unary | Deny | Allow | Allow | Reconciles discovery snapshot & returns `DriftDelta` |
+| | `QueryBlastRadius` | Unary | Allow | Allow | Allow | Bounded BFS reachability subgraph (`1..16` hops) |
+| | `GetNode` | Unary | Allow | Allow | Allow | Retrieves & decrypts single `AssetNode` in scope |
+| **`PlaybookService`** | `SavePlaybook` | Unary | Deny | Allow | Allow | Commits `playbook_saved` fail-closed; FTS5-indexed |
+| | `PromoteSession` | Unary | Deny | Allow | Allow | Promotes closed session to encrypted FTS5 playbook |
+| | `SearchPlaybooks` | Unary | Allow | Allow | Allow | Offline SQLite FTS5 lexical runbook search |
 
 ---
 

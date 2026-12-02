@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service TopologyService {
+  rpc UpsertSnapshot(UpsertSnapshotRequest) returns (UpsertSnapshotResponse);
+  rpc QueryBlastRadius(QueryBlastRadiusRequest) returns (QueryBlastRadiusResponse);
+  rpc GetNode(GetNodeRequest) returns (GetNodeResponse);
+}
+
+message AssetNode {
+  string node_id = 1;
+  string tenant_id = 2;
+  string vertical_id = 3;
+  string kind = 4;
+  string config_hash = 5;
+  bytes attributes_json = 6;
+  bool exposed_public = 7;
+  bool drifted = 8;
+  int64 first_seen_at_unix_ns = 9;
+  int64 last_seen_at_unix_ns = 10;
+}
+
+message AssetEdge {
+  string src_node_id = 1;
+  string relation = 2;
+  string dst_node_id = 3;
+  int64 updated_at_unix_ns = 4;
+}
+
+message DriftChange {
+  string node_id = 1;
+  string kind = 2;
+  string change_type = 3;
+  string prev_hash = 4;
+  string next_hash = 5;
+  bool exposed_public = 6;
+}
+
+message DriftDelta {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  repeated AssetNode added = 3;
+  repeated DriftChange modified = 4;
+  repeated string removed = 5;
+  int64 detected_at_unix_ns = 6;
+}
+
+message UpsertSnapshotRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  repeated AssetNode nodes = 3;
+  repeated AssetEdge edges = 4;
+}
+
+message UpsertSnapshotResponse {
+  DriftDelta delta = 1;
+}
+
+message QueryBlastRadiusRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string root_node_id = 3;
+  int32 max_depth = 4;
+}
+
+message QueryBlastRadiusResponse {
+  string root_node_id = 1;
+  int32 max_depth = 2;
+  repeated AssetNode nodes = 3;
+  repeated AssetEdge edges = 4;
+  map<string, int32> depth_by_node = 5;
+}
+
+message GetNodeRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string node_id = 3;
+}
+
+message GetNodeResponse {
+  AssetNode node = 1;
+}

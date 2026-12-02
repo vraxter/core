@@ -62,6 +62,22 @@ func (s *skillService) LoadBundle(ctx context.Context, req *vraxterv1.LoadBundle
 	return &vraxterv1.LoadBundleResponse{Skill: skillInfoToProto(info)}, nil
 }
 
+func (s *skillService) ListSkills(ctx context.Context, req *vraxterv1.ListSkillsRequest) (*vraxterv1.ListSkillsResponse, error) {
+	_, tenant, vertical, err := authorizeScope(ctx, s.backend, "/vraxter.v1.SkillService/ListSkills", req.GetTenantId(), req.GetVerticalId())
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.backend.ListSkills(ctx, tenant, vertical)
+	if err != nil {
+		return nil, mapKernelError(err)
+	}
+	out := make([]*vraxterv1.SkillInfo, 0, len(list))
+	for _, info := range list {
+		out = append(out, skillInfoToProto(info))
+	}
+	return &vraxterv1.ListSkillsResponse{Skills: out}, nil
+}
+
 func decodeSkillBundle(rawManifest, wasmBytes []byte, expectedTenant, expectedVertical string) (kernel.SkillBundle, error) {
 	if len(rawManifest) == 0 || len(wasmBytes) == 0 {
 		return kernel.SkillBundle{}, kernel.WrapError(kernel.ErrInvalidInput, "decodeSkillBundle", "manifest_json and wasm_bytes are required")

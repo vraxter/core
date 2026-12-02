@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.1.0] - 2026-12-02
+
+Additive, 100% wire-compatible expansion of `vraxter.v1` gRPC services and `vraxterctl` CLI coverage (`buf breaking` verified).
+
+### Added
+
+- **`TopologyService` (`api/proto/vraxter/v1/topology.proto`):**
+  - `UpsertSnapshot` (`operator`/`security_admin`) reconciling tenant-isolated asset nodes & edges and returning `DriftDelta`.
+  - `QueryBlastRadius` & `GetNode` (`viewer`/`operator`/`security_admin`) exposing bounded BFS impact analysis and encrypted node metadata directly over gRPC.
+- **`PlaybookService` (`api/proto/vraxter/v1/playbook.proto`):**
+  - `SavePlaybook` & `PromoteSession` (`operator`/`security_admin`, fail-closed `AUDIT_PLAYBOOK_SAVED` before write) and `SearchPlaybooks` (`viewer`/`operator`/`security_admin`, offline SQLite FTS5 recall).
+- **`SkillService.ListSkills` (`api/proto/vraxter/v1/skill.proto`):**
+  - Read-only scoped enumeration of loaded WASM skills (`viewer`/`operator`/`security_admin`).
+- **`vraxterctl` Operational Commands (`cmd/vraxterctl/ops_cmd.go`):**
+  - Added `config get`, `audit query`, `skill list|inspect|load`, `topo upsert|blast|get`, and `playbook save|promote|search`.
+
+---
+
 ## [1.0.0] - 2026-11-29
 
 Initial production release of **Vraxter Core** — the sovereign, headless, pure-Go (`CGO_ENABLED=0`) execution-trust kernel.

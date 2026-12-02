@@ -55,7 +55,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	rem := fs.Args()
 	if len(rem) == 0 {
-		return errors.New("usage: vraxterctl [flags] <health | event emit | telemetry tail | approval list|resolve | audit verify | session ...>")
+		return errors.New("usage: vraxterctl [flags] <health | config | event | telemetry | approval | audit | skill | topo | playbook | session>")
 	}
 	conn, err := dialGRPC(opt)
 	if err != nil {
@@ -70,6 +70,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "health":
 		resp, err := vraxterv1.NewConfigServiceClient(conn).GetHealth(ctx, &vraxterv1.GetHealthRequest{TenantId: opt.tenant, VerticalId: opt.vertical})
 		return printJSON(stdout, resp, err)
+	case "config":
+		return runConfig(ctx, conn, opt, rem[1:], stdout)
 	case "event":
 		return runEvent(ctx, conn, opt, rem[1:], stdout, stderr)
 	case "telemetry":
@@ -77,7 +79,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "approval":
 		return runApproval(ctx, conn, opt, rem[1:], stdout, stderr)
 	case "audit":
-		return runAudit(ctx, conn, opt, rem[1:], stdout)
+		return runAuditCmd(ctx, conn, opt, rem[1:], stdout, stderr)
+	case "skill":
+		return runSkill(ctx, conn, opt, rem[1:], stdout, stderr)
+	case "topo":
+		return runTopo(ctx, conn, opt, rem[1:], stdout, stderr)
+	case "playbook":
+		return runPlaybook(ctx, conn, opt, rem[1:], stdout, stderr)
 	case "session":
 		return runSession(ctx, conn, opt, rem[1:], stdout, stderr)
 	default:
@@ -202,16 +210,6 @@ func runApproval(ctx context.Context, conn *grpc.ClientConn, opt connOpts, args 
 	default:
 		return fmt.Errorf("unknown approval subcommand %q", args[0])
 	}
-}
-
-func runAudit(ctx context.Context, conn *grpc.ClientConn, opt connOpts, args []string, stdout io.Writer) error {
-	if len(args) == 0 || args[0] != "verify" {
-		return errors.New("usage: audit verify")
-	}
-	resp, err := vraxterv1.NewAuditServiceClient(conn).VerifyChain(ctx, &vraxterv1.VerifyChainRequest{
-		TenantId: opt.tenant, VerticalId: opt.vertical,
-	})
-	return printJSON(stdout, resp, err)
 }
 
 func printJSON(w io.Writer, v any, err error) error {

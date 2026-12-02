@@ -546,4 +546,44 @@ telemetryDone:
 	if clOut, _, err := runUDS("session", "close", sid); err != nil || !strings.Contains(clOut, `"closed"`) {
 		t.Fatalf("session close failed: out=%q err=%v", clOut, err)
 	}
+
+	// P1 CLI commands: config get, audit query, skill list, topo upsert/blast/get, playbook save/promote/search.
+	if cfgOut, _, err := runUDS("config", "get"); err != nil || !strings.Contains(cfgOut, "acme") {
+		t.Fatalf("config get failed: out=%q err=%v", cfgOut, err)
+	}
+	if aqOut, _, err := runUDS("audit", "query", "--limit", "5"); err != nil || !strings.Contains(aqOut, "entries") {
+		t.Fatalf("audit query failed: out=%q err=%v", aqOut, err)
+	}
+	if skOut, _, err := runUDS("skill", "list"); err != nil || !strings.Contains(skOut, "{") {
+		t.Fatalf("skill list failed: out=%q err=%v", skOut, err)
+	}
+	snapJSON := `{"nodes":[{"node_id":"edge-gw-01","kind":"gateway","config_hash":"h1","attributes":{"ip":"10.0.0.1"},"exposed_public":true},{"node_id":"db-01","kind":"postgres","config_hash":"h2"}],"edges":[{"src_node_id":"edge-gw-01","relation":"routes_to","dst_node_id":"db-01"}]}`
+	if tuOut, _, err := runUDS("topo", "upsert", "--json", snapJSON); err != nil || !strings.Contains(tuOut, "edge-gw-01") {
+		t.Fatalf("topo upsert failed: out=%q err=%v", tuOut, err)
+	}
+	if tbOut, _, err := runUDS("topo", "blast", "--depth", "3", "edge-gw-01"); err != nil || !strings.Contains(tbOut, "db-01") {
+		t.Fatalf("topo blast failed: out=%q err=%v", tbOut, err)
+	}
+	if tgOut, _, err := runUDS("topo", "get", "edge-gw-01"); err != nil || !strings.Contains(tgOut, "gateway") {
+		t.Fatalf("topo get failed: out=%q err=%v", tgOut, err)
+	}
+	if pbSave, _, err := runUDS("playbook", "save", "--title", "TLS Runbook", "--tags", "tls,cert", "--resolution", "Rotate leaf cert"); err != nil || !strings.Contains(pbSave, "TLS Runbook") {
+		t.Fatalf("playbook save failed: out=%q err=%v", pbSave, err)
+	}
+	if pbProm, _, err := runUDS("playbook", "promote", "--title", "Promoted Incident", "--tags", "incident,cli", sid); err != nil || !strings.Contains(pbProm, "Promoted Incident") {
+		t.Fatalf("playbook promote failed: out=%q err=%v", pbProm, err)
+	}
+	if pbSearch, _, err := runUDS("playbook", "search", "--limit", "5", "TLS"); err != nil || !strings.Contains(pbSearch, "TLS Runbook") {
+		t.Fatalf("playbook search failed: out=%q err=%v", pbSearch, err)
+	}
+	for _, bad := range [][]string{
+		{"config"}, {"audit"}, {"audit", "bogus"},
+		{"skill"}, {"skill", "inspect"}, {"skill", "bogus"}, {"skill", "load", "--manifest", "nope.json", "--wasm", "nope.wasm"},
+		{"topo"}, {"topo", "get"}, {"topo", "bogus"}, {"topo", "upsert", "--json", "{bad"},
+		{"playbook"}, {"playbook", "bogus"},
+	} {
+		if _, _, err := runUDS(bad...); err == nil {
+			t.Fatalf("expected error for ops args %v", bad)
+		}
+	}
 }

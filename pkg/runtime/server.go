@@ -114,6 +114,10 @@ func (a *kernelTransportAdapter) InspectSkill(ctx context.Context, tenantID, ver
 	return a.k.InspectSkill(ctx, tenantID, verticalID, name)
 }
 
+func (a *kernelTransportAdapter) ListSkills(ctx context.Context, tenantID, verticalID string) ([]kernel.SkillInfo, error) {
+	return a.k.ListSkills(ctx, tenantID, verticalID)
+}
+
 func (a *kernelTransportAdapter) VerifySkill(ctx context.Context, bundle kernel.SkillBundle) error {
 	return a.k.VerifySkill(ctx, bundle)
 }
@@ -176,4 +180,28 @@ func (a *kernelTransportAdapter) ConverseStream(ctx context.Context, req kernel.
 
 func (a *kernelTransportAdapter) ResolvePlan(ctx context.Context, req kernel.ResolvePlanRequest, sink func(kernel.ConverseProgressEvent)) (*kernel.ConverseResponse, error) {
 	return a.k.ResolvePlan(ctx, req, sink)
+}
+
+func (a *kernelTransportAdapter) UpsertTopologySnapshot(ctx context.Context, snap kernel.TopologySnapshot) (kernel.DriftDelta, error) {
+	return a.k.UpsertTopologySnapshot(ctx, snap)
+}
+
+func (a *kernelTransportAdapter) QueryBlastRadius(ctx context.Context, tenantID, verticalID, rootNodeID string, maxDepth int) (kernel.BlastRadiusResult, error) {
+	return a.k.QueryBlastRadius(ctx, tenantID, verticalID, rootNodeID, maxDepth)
+}
+
+func (a *kernelTransportAdapter) GetTopologyNode(ctx context.Context, tenantID, verticalID, nodeID string) (kernel.AssetNode, error) {
+	return a.k.GetTopologyNode(ctx, tenantID, verticalID, nodeID)
+}
+
+func (a *kernelTransportAdapter) SavePlaybook(ctx context.Context, p kernel.Principal, in kernel.SavePlaybookInput) (kernel.Playbook, error) {
+	return a.k.SavePlaybook(ctx, p, in)
+}
+
+func (a *kernelTransportAdapter) PromoteSessionToPlaybook(ctx context.Context, p kernel.Principal, in kernel.PromoteSessionInput) (kernel.Playbook, error) {
+	return a.k.PromoteSessionToPlaybook(ctx, p, in)
+}
+
+func (a *kernelTransportAdapter) SearchPlaybooks(ctx context.Context, tenantID, verticalID, query string, limit int) ([]kernel.Playbook, error) {
+	return a.k.SearchPlaybooks(ctx, tenantID, verticalID, query, limit)
 }

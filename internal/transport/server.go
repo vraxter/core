@@ -38,6 +38,7 @@ type Backend interface {
 	GetApproval(ctx context.Context, principal kernel.Principal, approvalID string) (kernel.ApprovalTicket, error)
 	ResolveApproval(ctx context.Context, req kernel.ApprovalResolution) (kernel.ApprovalResolutionResult, *kernel.ActionResult, error)
 	InspectSkill(ctx context.Context, tenantID, verticalID, name string) (kernel.SkillInfo, error)
+	ListSkills(ctx context.Context, tenantID, verticalID string) ([]kernel.SkillInfo, error)
 	VerifySkill(ctx context.Context, bundle kernel.SkillBundle) error
 	LoadSkill(ctx context.Context, principal kernel.Principal, bundle kernel.SkillBundle) (kernel.SkillInfo, error)
 	QueryAudit(ctx context.Context, filter kernel.AuditFilter) ([]kernel.AuditEntry, error)
@@ -54,6 +55,12 @@ type Backend interface {
 	CloseSession(ctx context.Context, principal kernel.Principal, sessionID string) (kernel.Session, error)
 	ConverseStream(ctx context.Context, req kernel.ConverseRequest, sink func(kernel.ConverseProgressEvent)) (*kernel.ConverseResponse, error)
 	ResolvePlan(ctx context.Context, req kernel.ResolvePlanRequest, sink func(kernel.ConverseProgressEvent)) (*kernel.ConverseResponse, error)
+	UpsertTopologySnapshot(ctx context.Context, snap kernel.TopologySnapshot) (kernel.DriftDelta, error)
+	QueryBlastRadius(ctx context.Context, tenantID, verticalID, rootNodeID string, maxDepth int) (kernel.BlastRadiusResult, error)
+	GetTopologyNode(ctx context.Context, tenantID, verticalID, nodeID string) (kernel.AssetNode, error)
+	SavePlaybook(ctx context.Context, principal kernel.Principal, in kernel.SavePlaybookInput) (kernel.Playbook, error)
+	PromoteSessionToPlaybook(ctx context.Context, principal kernel.Principal, in kernel.PromoteSessionInput) (kernel.Playbook, error)
+	SearchPlaybooks(ctx context.Context, tenantID, verticalID, query string, limit int) ([]kernel.Playbook, error)
 }
 
 // ServerConfig configures the segregated gRPC listeners (UDS and/or TCP mTLS 1.3).
@@ -222,5 +229,7 @@ func (s *Server) buildGRPCServer(creds credentials.TransportCredentials) *grpc.S
 	vraxterv1.RegisterAuditServiceServer(srv, &auditService{backend: s.backend})
 	vraxterv1.RegisterConfigServiceServer(srv, &configService{backend: s.backend})
 	vraxterv1.RegisterSessionServiceServer(srv, &sessionService{backend: s.backend})
+	vraxterv1.RegisterTopologyServiceServer(srv, &topologyService{backend: s.backend})
+	vraxterv1.RegisterPlaybookServiceServer(srv, &playbookService{backend: s.backend})
 	return srv
 }

@@ -22,6 +22,7 @@ const (
 	SkillService_InspectSkill_FullMethodName = "/vraxter.v1.SkillService/InspectSkill"
 	SkillService_VerifySkill_FullMethodName  = "/vraxter.v1.SkillService/VerifySkill"
 	SkillService_LoadBundle_FullMethodName   = "/vraxter.v1.SkillService/LoadBundle"
+	SkillService_ListSkills_FullMethodName   = "/vraxter.v1.SkillService/ListSkills"
 )
 
 // SkillServiceClient is the client API for SkillService service.
@@ -31,6 +32,7 @@ type SkillServiceClient interface {
 	InspectSkill(ctx context.Context, in *InspectSkillRequest, opts ...grpc.CallOption) (*InspectSkillResponse, error)
 	VerifySkill(ctx context.Context, in *VerifySkillRequest, opts ...grpc.CallOption) (*VerifySkillResponse, error)
 	LoadBundle(ctx context.Context, in *LoadBundleRequest, opts ...grpc.CallOption) (*LoadBundleResponse, error)
+	ListSkills(ctx context.Context, in *ListSkillsRequest, opts ...grpc.CallOption) (*ListSkillsResponse, error)
 }
 
 type skillServiceClient struct {
@@ -71,6 +73,16 @@ func (c *skillServiceClient) LoadBundle(ctx context.Context, in *LoadBundleReque
 	return out, nil
 }
 
+func (c *skillServiceClient) ListSkills(ctx context.Context, in *ListSkillsRequest, opts ...grpc.CallOption) (*ListSkillsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSkillsResponse)
+	err := c.cc.Invoke(ctx, SkillService_ListSkills_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SkillServiceServer is the server API for SkillService service.
 // All implementations must embed UnimplementedSkillServiceServer
 // for forward compatibility.
@@ -78,6 +90,7 @@ type SkillServiceServer interface {
 	InspectSkill(context.Context, *InspectSkillRequest) (*InspectSkillResponse, error)
 	VerifySkill(context.Context, *VerifySkillRequest) (*VerifySkillResponse, error)
 	LoadBundle(context.Context, *LoadBundleRequest) (*LoadBundleResponse, error)
+	ListSkills(context.Context, *ListSkillsRequest) (*ListSkillsResponse, error)
 	mustEmbedUnimplementedSkillServiceServer()
 }
 
@@ -96,6 +109,9 @@ func (UnimplementedSkillServiceServer) VerifySkill(context.Context, *VerifySkill
 }
 func (UnimplementedSkillServiceServer) LoadBundle(context.Context, *LoadBundleRequest) (*LoadBundleResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method LoadBundle not implemented")
+}
+func (UnimplementedSkillServiceServer) ListSkills(context.Context, *ListSkillsRequest) (*ListSkillsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSkills not implemented")
 }
 func (UnimplementedSkillServiceServer) mustEmbedUnimplementedSkillServiceServer() {}
 func (UnimplementedSkillServiceServer) testEmbeddedByValue()                      {}
@@ -172,6 +188,24 @@ func _SkillService_LoadBundle_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SkillService_ListSkills_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSkillsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SkillServiceServer).ListSkills(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SkillService_ListSkills_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SkillServiceServer).ListSkills(ctx, req.(*ListSkillsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SkillService_ServiceDesc is the grpc.ServiceDesc for SkillService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -190,6 +224,10 @@ var SkillService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "LoadBundle",
 			Handler:    _SkillService_LoadBundle_Handler,
+		},
+		{
+			MethodName: "ListSkills",
+			Handler:    _SkillService_ListSkills_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service PlaybookService {
+  rpc SavePlaybook(SavePlaybookRequest) returns (SavePlaybookResponse);
+  rpc PromoteSession(PromoteSessionRequest) returns (PromoteSessionResponse);
+  rpc SearchPlaybooks(SearchPlaybooksRequest) returns (SearchPlaybooksResponse);
+}
+
+message Playbook {
+  string playbook_id = 1;
+  string tenant_id = 2;
+  string vertical_id = 3;
+  string source_session_id = 4;
+  string title = 5;
+  repeated string tags = 6;
+  string resolution = 7;
+  string verified_by = 8;
+  int64 created_at_unix_ns = 9;
+}
+
+message SavePlaybookRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string source_session_id = 3;
+  string title = 4;
+  repeated string tags = 5;
+  string resolution = 6;
+}
+
+message SavePlaybookResponse {
+  Playbook playbook = 1;
+}
+
+message PromoteSessionRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string session_id = 3;
+  string title = 4;
+  repeated string tags = 5;
+  string resolution_override = 6;
+}
+
+message PromoteSessionResponse {
+  Playbook playbook = 1;
+}
+
+message SearchPlaybooksRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string query = 3;
+  int32 limit = 4;
+}
+
+message SearchPlaybooksResponse {
+  repeated Playbook playbooks = 1;
+}

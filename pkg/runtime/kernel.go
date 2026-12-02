@@ -34,11 +34,11 @@ type HealthStatus struct {
 // Kernel is the single runtime facade exposed to external verticals and
 // transport services. All subsystems are injected explicitly by Builder.
 type Kernel struct {
-	cfgMu       sync.RWMutex
-	cfg         config.VerticalConfig
-	db           *storage.DB
-	keyRing      *crypto.KeyRing
-	secretStore      *storage.SecretStore
+	cfgMu                sync.RWMutex
+	cfg                  config.VerticalConfig
+	db                   *storage.DB
+	keyRing              *crypto.KeyRing
+	secretStore          *storage.SecretStore
 	sessionStore         *storage.SessionStore
 	planStore            *storage.PlanStore
 	topologyStore        *storage.TopologyStore
@@ -55,12 +55,12 @@ type Kernel struct {
 	ephemeralSkillKeys   []ed25519.PublicKey
 	allowEphemeralSkills bool
 	ruleEngine           *ooda.RuleEngine
-	pipeline         *ooda.ExecutionPipeline
-	router           *ooda.DualPathRouter
-	engine           *ooda.Engine
-	converse         *ooda.ConverseEngine
-	availableTargets []kernel.TargetSpec
-	specialists      []kernel.SpecialistProfile
+	pipeline             *ooda.ExecutionPipeline
+	router               *ooda.DualPathRouter
+	engine               *ooda.Engine
+	converse             *ooda.ConverseEngine
+	availableTargets     []kernel.TargetSpec
+	specialists          []kernel.SpecialistProfile
 
 	closeOnce sync.Once
 }

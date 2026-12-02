@@ -96,7 +96,7 @@ func TestHardeningTrustTierLookupSurvivesCanceledBuildCtxAndHotReload(t *testing
 	}
 	m := kernel.SkillManifest{
 		Name: "eph-skill", Version: "1.0.0", TenantID: "acme", VerticalID: "secops",
-		TrustTier: kernel.TrustTierEphemeral,
+		TrustTier:   kernel.TrustTierEphemeral,
 		InputSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`),
 		Limits: cfg.DefaultSandboxLimits, Network: kernel.NetworkPolicy{Mode: kernel.NetworkModeNone},
 	}
@@ -197,7 +197,7 @@ func TestHardeningV1BlockersHealthRaceLoadSkillReloadAndPinnedLocal(t *testing.T
 	}
 	m := kernel.SkillManifest{
 		Name: "raw-skill", Version: "1.2.3", TenantID: "acme", VerticalID: "secops",
-		TrustTier: kernel.TrustTierCorporate,
+		TrustTier:   kernel.TrustTierCorporate,
 		InputSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`),
 		Limits: cfg.DefaultSandboxLimits, Network: kernel.NetworkPolicy{Mode: kernel.NetworkModeNone},
 	}

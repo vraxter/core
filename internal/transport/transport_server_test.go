@@ -77,6 +77,20 @@ type mockBackend struct {
 	resolvePlanEvs []kernel.ConverseProgressEvent
 	resolvePlanErr error
 	lastShareInput kernel.ShareSessionInput
+
+	listSkills    []kernel.SkillInfo
+	listSkillsErr error
+	driftDelta    kernel.DriftDelta
+	upsertTopoErr error
+	blastRes      kernel.BlastRadiusResult
+	blastErr      error
+	topoNode      kernel.AssetNode
+	getNodeErr    error
+	playbook      kernel.Playbook
+	savePBErr     error
+	promotePBErr  error
+	playbooks     []kernel.Playbook
+	searchPBErr   error
 }
 
 func newDefaultMockBackend() *mockBackend {
@@ -101,12 +115,12 @@ func newDefaultMockBackend() *mockBackend {
 		},
 		syncResults: []kernel.ActionResult{
 			{
-				ProposalID:   "prop-1",
-				DecisionID:   "dec-1",
-				Status:       kernel.ActionStatusSucceeded,
-				Output:       json.RawMessage(`{"ok":true}`),
-				Usage:        kernel.ResourceUsage{FuelConsumed: 42, PeakMemoryBytes: 1024, DiskBytesWritten: 64, Duration: 5 * time.Millisecond},
-				CompletedAt:  now,
+				ProposalID:  "prop-1",
+				DecisionID:  "dec-1",
+				Status:      kernel.ActionStatusSucceeded,
+				Output:      json.RawMessage(`{"ok":true}`),
+				Usage:       kernel.ResourceUsage{FuelConsumed: 42, PeakMemoryBytes: 1024, DiskBytesWritten: 64, Duration: 5 * time.Millisecond},
+				CompletedAt: now,
 			},
 		},
 		pendingTickets: []kernel.ApprovalTicket{
@@ -287,6 +301,17 @@ func (m *mockBackend) InspectSkill(context.Context, string, string, string) (ker
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.skillInfo, m.inspectErr
+}
+func (m *mockBackend) ListSkills(context.Context, string, string) ([]kernel.SkillInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.listSkillsErr != nil {
+		return nil, m.listSkillsErr
+	}
+	if m.listSkills != nil {
+		return m.listSkills, nil
+	}
+	return []kernel.SkillInfo{m.skillInfo}, nil
 }
 func (m *mockBackend) VerifySkill(context.Context, kernel.SkillBundle) error {
 	m.mu.Lock()
@@ -1411,5 +1436,223 @@ func TestFullGRPCServerUDSAndMTLSAllServicesAndAdversarialRBAC(t *testing.T) {
 	srv.Stop()
 	if _, err := os.Stat(sockPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected UDS socket file removed on Stop, stat err=%v", err)
+	}
+}
+
+func (m *mockBackend) UpsertTopologySnapshot(context.Context, kernel.TopologySnapshot) (kernel.DriftDelta, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.driftDelta, m.upsertTopoErr
+}
+func (m *mockBackend) QueryBlastRadius(context.Context, string, string, string, int) (kernel.BlastRadiusResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.blastRes, m.blastErr
+}
+func (m *mockBackend) GetTopologyNode(context.Context, string, string, string) (kernel.AssetNode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.topoNode, m.getNodeErr
+}
+func (m *mockBackend) SavePlaybook(context.Context, kernel.Principal, kernel.SavePlaybookInput) (kernel.Playbook, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.playbook, m.savePBErr
+}
+func (m *mockBackend) PromoteSessionToPlaybook(context.Context, kernel.Principal, kernel.PromoteSessionInput) (kernel.Playbook, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.playbook, m.promotePBErr
+}
+func (m *mockBackend) SearchPlaybooks(context.Context, string, string, string, int) ([]kernel.Playbook, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.playbooks, m.searchPBErr
+}
+
+func TestTopologyPlaybookAndListSkillsRPCs(t *testing.T) {
+	be := newDefaultMockBackend()
+	now := time.Now().UTC()
+	node := kernel.AssetNode{
+		NodeID: "edge-gw-01", TenantID: "acme", VerticalID: "sentinel",
+		Kind: "gateway", ConfigHash: "h1", Attributes: json.RawMessage(`{"ip":"10.0.0.1"}`),
+		ExposedPublic: true, Drifted: false, FirstSeenAt: now, LastSeenAt: now,
+	}
+	edge := kernel.AssetEdge{TenantID: "acme", VerticalID: "sentinel", SrcNodeID: "edge-gw-01", Relation: "routes_to", DstNodeID: "db-01", UpdatedAt: now}
+	be.topoNode = node
+	be.driftDelta = kernel.DriftDelta{
+		TenantID: "acme", VerticalID: "sentinel",
+		Added:    []kernel.AssetNode{node},
+		Modified: []kernel.DriftChange{{NodeID: "db-01", Kind: "postgres", ChangeType: kernel.DriftModified, PrevHash: "a", NextHash: "b"}},
+		Removed:  []string{"old-01"}, DetectedAt: now,
+	}
+	be.blastRes = kernel.BlastRadiusResult{
+		RootNodeID: "edge-gw-01", MaxDepth: 3, Nodes: []kernel.AssetNode{node}, Edges: []kernel.AssetEdge{edge},
+		DepthByNode: map[string]int{"edge-gw-01": 0, "db-01": 1},
+	}
+	be.playbook = kernel.Playbook{
+		PlaybookID: "pb-1", TenantID: "acme", VerticalID: "sentinel",
+		SourceSessionID: "sess-1", Title: "TLS Rotation", Tags: []string{"tls"},
+		Resolution: "Rotate leaf cert", VerifiedBy: "ops-user", CreatedAt: now,
+	}
+	be.playbooks = []kernel.Playbook{be.playbook}
+
+	pki := generateTestPKI(t, t.TempDir())
+	srv, err := transport.NewServer(be, transport.ServerConfig{
+		Transport: config.TransportConfig{
+			MTLS: config.MTLSConfig{
+				Enabled: true, ListenAddr: "127.0.0.1:0",
+				ServerCertPath: pki.serverCertPath, ServerKeyPath: pki.serverKeyPath, ClientCAPath: pki.caCertPath,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	if err := srv.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer srv.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	viewerConn := dialMTLS(t, srv.MTLSAddr(), pki.viewerCertPath, pki.viewerKeyPath, pki.caCertPath)
+	opConn := dialMTLS(t, srv.MTLSAddr(), pki.operatorCertPath, pki.operatorKeyPath, pki.caCertPath)
+
+	// 1. SkillService.ListSkills
+	skV := vraxterv1.NewSkillServiceClient(viewerConn)
+	if ls, err := skV.ListSkills(ctx, &vraxterv1.ListSkillsRequest{}); err != nil || len(ls.GetSkills()) != 1 {
+		t.Fatalf("viewer ListSkills failed: %v %+v", err, ls)
+	}
+	if _, err := skV.ListSkills(ctx, &vraxterv1.ListSkillsRequest{TenantId: "other"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-tenant ListSkills must fail PermissionDenied, got %v", err)
+	}
+	be.listSkillsErr = kernel.ErrInvalidInput
+	if _, err := skV.ListSkills(ctx, &vraxterv1.ListSkillsRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("ListSkills error mapping failed: %v", err)
+	}
+	be.listSkillsErr = nil
+
+	// 2. TopologyService
+	topoV := vraxterv1.NewTopologyServiceClient(viewerConn)
+	topoOp := vraxterv1.NewTopologyServiceClient(opConn)
+
+	// Viewer cannot UpsertSnapshot
+	if _, err := topoV.UpsertSnapshot(ctx, &vraxterv1.UpsertSnapshotRequest{Nodes: []*vraxterv1.AssetNode{{NodeId: "n1"}}}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("viewer UpsertSnapshot must fail PermissionDenied, got %v", err)
+	}
+	// Invalid inputs on UpsertSnapshot
+	for _, bad := range []*vraxterv1.UpsertSnapshotRequest{
+		{},
+		{Nodes: []*vraxterv1.AssetNode{{NodeId: ""}}},
+		{Nodes: []*vraxterv1.AssetNode{{NodeId: "n1", AttributesJson: []byte("{bad")}}},
+		{Nodes: []*vraxterv1.AssetNode{{NodeId: "n1"}}, Edges: []*vraxterv1.AssetEdge{{SrcNodeId: "n1"}}},
+	} {
+		if _, err := topoOp.UpsertSnapshot(ctx, bad); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("expected InvalidArgument for %+v, got %v", bad, err)
+		}
+	}
+	if _, err := topoOp.UpsertSnapshot(ctx, &vraxterv1.UpsertSnapshotRequest{TenantId: "other", Nodes: []*vraxterv1.AssetNode{{NodeId: "n1"}}}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-tenant UpsertSnapshot must fail PermissionDenied, got %v", err)
+	}
+	upResp, err := topoOp.UpsertSnapshot(ctx, &vraxterv1.UpsertSnapshotRequest{
+		Nodes: []*vraxterv1.AssetNode{{NodeId: "edge-gw-01", Kind: "gateway", ConfigHash: "h1", AttributesJson: []byte(`{"ip":"10.0.0.1"}`), ExposedPublic: true}},
+		Edges: []*vraxterv1.AssetEdge{{SrcNodeId: "edge-gw-01", Relation: "routes_to", DstNodeId: "db-01"}},
+	})
+	if err != nil || len(upResp.GetDelta().GetAdded()) != 1 || len(upResp.GetDelta().GetModified()) != 1 {
+		t.Fatalf("UpsertSnapshot failed: %v %+v", err, upResp)
+	}
+	be.upsertTopoErr = kernel.ErrInvalidInput
+	if _, err := topoOp.UpsertSnapshot(ctx, &vraxterv1.UpsertSnapshotRequest{Nodes: []*vraxterv1.AssetNode{{NodeId: "n1"}}}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("UpsertSnapshot backend err mapping failed: %v", err)
+	}
+	be.upsertTopoErr = nil
+
+	// QueryBlastRadius & GetNode
+	if _, err := topoV.QueryBlastRadius(ctx, &vraxterv1.QueryBlastRadiusRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("empty root_node_id must fail InvalidArgument, got %v", err)
+	}
+	if _, err := topoV.QueryBlastRadius(ctx, &vraxterv1.QueryBlastRadiusRequest{RootNodeId: "edge-gw-01", TenantId: "other"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-tenant QueryBlastRadius must fail PermissionDenied, got %v", err)
+	}
+	br, err := topoV.QueryBlastRadius(ctx, &vraxterv1.QueryBlastRadiusRequest{RootNodeId: "edge-gw-01", MaxDepth: 3})
+	if err != nil || len(br.GetNodes()) != 1 || len(br.GetEdges()) != 1 || br.GetDepthByNode()["db-01"] != 1 {
+		t.Fatalf("QueryBlastRadius failed: %v %+v", err, br)
+	}
+	be.blastErr = kernel.ErrInvalidInput
+	if _, err := topoV.QueryBlastRadius(ctx, &vraxterv1.QueryBlastRadiusRequest{RootNodeId: "x"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("QueryBlastRadius backend err mapping failed: %v", err)
+	}
+	be.blastErr = nil
+
+	if _, err := topoV.GetNode(ctx, &vraxterv1.GetNodeRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("empty node_id must fail InvalidArgument, got %v", err)
+	}
+	if _, err := topoV.GetNode(ctx, &vraxterv1.GetNodeRequest{NodeId: "edge-gw-01", TenantId: "other"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-tenant GetNode must fail PermissionDenied, got %v", err)
+	}
+	gn, err := topoV.GetNode(ctx, &vraxterv1.GetNodeRequest{NodeId: "edge-gw-01"})
+	if err != nil || gn.GetNode().GetNodeId() != "edge-gw-01" {
+		t.Fatalf("GetNode failed: %v %+v", err, gn)
+	}
+	be.getNodeErr = kernel.ErrInvalidInput
+	if _, err := topoV.GetNode(ctx, &vraxterv1.GetNodeRequest{NodeId: "missing"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("GetNode backend err mapping failed: %v", err)
+	}
+	be.getNodeErr = nil
+
+	// 3. PlaybookService
+	pbV := vraxterv1.NewPlaybookServiceClient(viewerConn)
+	pbOp := vraxterv1.NewPlaybookServiceClient(opConn)
+
+	if _, err := pbV.SavePlaybook(ctx, &vraxterv1.SavePlaybookRequest{Title: "t", Resolution: "r"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("viewer SavePlaybook must fail PermissionDenied, got %v", err)
+	}
+	if _, err := pbV.PromoteSession(ctx, &vraxterv1.PromoteSessionRequest{SessionId: "s1"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("viewer PromoteSession must fail PermissionDenied, got %v", err)
+	}
+	if _, err := pbOp.SavePlaybook(ctx, &vraxterv1.SavePlaybookRequest{Title: "only-title"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("missing resolution must fail InvalidArgument, got %v", err)
+	}
+	if _, err := pbOp.SavePlaybook(ctx, &vraxterv1.SavePlaybookRequest{TenantId: "other", Title: "t", Resolution: "r"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-tenant SavePlaybook must fail PermissionDenied, got %v", err)
+	}
+	sp, err := pbOp.SavePlaybook(ctx, &vraxterv1.SavePlaybookRequest{Title: "TLS Rotation", Tags: []string{"tls"}, Resolution: "Rotate leaf cert"})
+	if err != nil || sp.GetPlaybook().GetPlaybookId() != "pb-1" {
+		t.Fatalf("SavePlaybook failed: %v %+v", err, sp)
+	}
+	be.savePBErr = kernel.ErrAuditFailure
+	if _, err := pbOp.SavePlaybook(ctx, &vraxterv1.SavePlaybookRequest{Title: "t", Resolution: "r"}); status.Code(err) != codes.Internal {
+		t.Fatalf("SavePlaybook ErrAuditFailure mapping failed: %v", err)
+	}
+	be.savePBErr = nil
+
+	if _, err := pbOp.PromoteSession(ctx, &vraxterv1.PromoteSessionRequest{}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("missing session_id must fail InvalidArgument, got %v", err)
+	}
+	if _, err := pbOp.PromoteSession(ctx, &vraxterv1.PromoteSessionRequest{TenantId: "other", SessionId: "s1"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-tenant PromoteSession must fail PermissionDenied, got %v", err)
+	}
+	pr, err := pbOp.PromoteSession(ctx, &vraxterv1.PromoteSessionRequest{SessionId: "sess-1", Title: "TLS Rotation", Tags: []string{"tls"}})
+	if err != nil || pr.GetPlaybook().GetPlaybookId() != "pb-1" {
+		t.Fatalf("PromoteSession failed: %v %+v", err, pr)
+	}
+	be.promotePBErr = kernel.ErrSessionNotFound
+	if _, err := pbOp.PromoteSession(ctx, &vraxterv1.PromoteSessionRequest{SessionId: "missing"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("PromoteSession ErrSessionNotFound mapping failed: %v", err)
+	}
+	be.promotePBErr = nil
+
+	if _, err := pbV.SearchPlaybooks(ctx, &vraxterv1.SearchPlaybooksRequest{TenantId: "other", Query: "tls"}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("cross-tenant SearchPlaybooks must fail PermissionDenied, got %v", err)
+	}
+	sr, err := pbV.SearchPlaybooks(ctx, &vraxterv1.SearchPlaybooksRequest{Query: "tls", Limit: 5})
+	if err != nil || len(sr.GetPlaybooks()) != 1 {
+		t.Fatalf("viewer SearchPlaybooks failed: %v %+v", err, sr)
+	}
+	be.searchPBErr = kernel.ErrInvalidInput
+	if _, err := pbV.SearchPlaybooks(ctx, &vraxterv1.SearchPlaybooksRequest{Query: "tls"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("SearchPlaybooks backend err mapping failed: %v", err)
 	}
 }

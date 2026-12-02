@@ -164,10 +164,14 @@ func allowedRolesForMethod(fullMethod string) []kernel.Role {
 		"/vraxter.v1.ApprovalService/GetApproval",
 		"/vraxter.v1.SkillService/InspectSkill",
 		"/vraxter.v1.SkillService/VerifySkill",
+		"/vraxter.v1.SkillService/ListSkills",
 		"/vraxter.v1.AuditService/QueryAudit",
 		"/vraxter.v1.AuditService/VerifyChain",
 		"/vraxter.v1.SessionService/GetSession",
-		"/vraxter.v1.SessionService/ListSessions":
+		"/vraxter.v1.SessionService/ListSessions",
+		"/vraxter.v1.TopologyService/QueryBlastRadius",
+		"/vraxter.v1.TopologyService/GetNode",
+		"/vraxter.v1.PlaybookService/SearchPlaybooks":
 		return allRoles
 	case "/vraxter.v1.EventService/IngestEvent",
 		"/vraxter.v1.ApprovalService/ResolveApproval",
@@ -178,7 +182,10 @@ func allowedRolesForMethod(fullMethod string) []kernel.Role {
 		"/vraxter.v1.SessionService/CloseSession",
 		"/vraxter.v1.SessionService/Converse",
 		"/vraxter.v1.SessionService/ConverseStream",
-		"/vraxter.v1.SessionService/ResolvePlan":
+		"/vraxter.v1.SessionService/ResolvePlan",
+		"/vraxter.v1.TopologyService/UpsertSnapshot",
+		"/vraxter.v1.PlaybookService/SavePlaybook",
+		"/vraxter.v1.PlaybookService/PromoteSession":
 		return opAndAdmin
 	case "/vraxter.v1.ConfigService/UpdateConfig",
 		"/vraxter.v1.SkillService/LoadBundle":

@@ -8,6 +8,7 @@ service SkillService {
   rpc InspectSkill(InspectSkillRequest) returns (InspectSkillResponse);
   rpc VerifySkill(VerifySkillRequest) returns (VerifySkillResponse);
   rpc LoadBundle(LoadBundleRequest) returns (LoadBundleResponse);
+  rpc ListSkills(ListSkillsRequest) returns (ListSkillsResponse);
 }
 
 message SkillInfo {
@@ -51,4 +52,13 @@ message LoadBundleRequest {
 
 message LoadBundleResponse {
   SkillInfo skill = 1;
+}
+
+message ListSkillsRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+}
+
+message ListSkillsResponse {
+  repeated SkillInfo skills = 1;
 }
