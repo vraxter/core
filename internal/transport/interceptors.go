@@ -232,7 +232,9 @@ func mapKernelError(err error) error {
 		return nil
 	}
 	switch {
-	case errors.Is(err, kernel.ErrPermissionDenied), errors.Is(err, kernel.ErrDenied), errors.Is(err, kernel.ErrAirgapViolation):
+	case errors.Is(err, kernel.ErrPermissionDenied), errors.Is(err, kernel.ErrDenied), errors.Is(err, kernel.ErrAirgapViolation),
+		errors.Is(err, kernel.ErrSSRFBlocked), errors.Is(err, kernel.ErrNetworkDenied),
+		errors.Is(err, kernel.ErrDNSRebindingDetected), errors.Is(err, kernel.ErrRedirectBlocked):
 		return status.Error(codes.PermissionDenied, err.Error())
 	case errors.Is(err, kernel.ErrInvalidInput), errors.Is(err, kernel.ErrInvalidConfig),
 		errors.Is(err, kernel.ErrInvalidTenant), errors.Is(err, kernel.ErrInvalidVertical),
@@ -246,10 +248,15 @@ func mapKernelError(err error) error {
 		errors.Is(err, kernel.ErrApprovalTampered), errors.Is(err, kernel.ErrSkillSignatureInvalid),
 		errors.Is(err, kernel.ErrSkillHashMismatch), errors.Is(err, kernel.ErrForbiddenImport),
 		errors.Is(err, kernel.ErrSessionClosed), errors.Is(err, kernel.ErrSessionExpired),
-		errors.Is(err, kernel.ErrPlanTampered), errors.Is(err, kernel.ErrPlanAlreadyResolved):
+		errors.Is(err, kernel.ErrPlanTampered), errors.Is(err, kernel.ErrPlanAlreadyResolved),
+		errors.Is(err, kernel.ErrCognitiveInvalidOutput):
 		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, kernel.ErrRateLimited), errors.Is(err, kernel.ErrConcurrencyLimit):
+	case errors.Is(err, kernel.ErrRateLimited), errors.Is(err, kernel.ErrConcurrencyLimit), errors.Is(err, kernel.ErrTokenBudgetExceeded):
 		return status.Error(codes.ResourceExhausted, err.Error())
+	case errors.Is(err, kernel.ErrCircuitOpen):
+		return status.Error(codes.Unavailable, err.Error())
+	case errors.Is(err, kernel.ErrExecutionTimeout), errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, err.Error())
 	case errors.Is(err, kernel.ErrAuditFailure), errors.Is(err, kernel.ErrAuditTampered):
 		return status.Error(codes.Internal, "forensic audit ledger failure")
 	default:

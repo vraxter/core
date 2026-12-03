@@ -113,12 +113,14 @@ func planToProto(p *kernel.ExecutionPlan) *vraxterv1.ExecutionPlan {
 	steps := make([]*vraxterv1.PlannedStep, 0, len(p.Steps))
 	for _, st := range p.Steps {
 		steps = append(steps, &vraxterv1.PlannedStep{
-			StepIndex:    int32(st.StepIndex),
-			Kind:         string(st.Kind),
-			Target:       st.Target,
-			SpecialistId: st.SpecialistID,
-			RequiresHitl: st.RequiresHITL,
-			Rationale:    st.Rationale,
+			StepIndex:      int32(st.StepIndex),
+			Kind:           string(st.Kind),
+			Target:         st.Target,
+			SpecialistId:   st.SpecialistID,
+			RequiresHitl:   st.RequiresHITL,
+			Rationale:      st.Rationale,
+			ParametersJson: append([]byte(nil), st.Proposal.Parameters...),
+			SecretRefs:     append([]string(nil), st.Proposal.SecretRefs...),
 		})
 	}
 	return &vraxterv1.ExecutionPlan{

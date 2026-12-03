@@ -143,6 +143,8 @@ message PlannedStep {
   string specialist_id = 4;
   bool requires_hitl = 5;
   string rationale = 6;
+  bytes parameters_json = 7;
+  repeated string secret_refs = 8;
 }
 
 message ExecutionPlan {

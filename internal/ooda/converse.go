@@ -41,6 +41,7 @@ type ConverseConfig struct {
 	PredictHITL HITLPredictor
 	GetApproval ApprovalGetter
 	HashPlan    PlanHasher
+	TokensUsed  func(tenantID, verticalID string) int
 	Clock       func() time.Time
 }
 
@@ -187,11 +188,20 @@ func (ce *ConverseEngine) ConverseStream(
 	if err != nil {
 		return nil, err
 	}
+	ce.emitCognitiveTelemetry(ctx, sess.TenantID, sess.VerticalID, ev.ID, cogResp)
 
 	// 3. Build ExecutionPlan with canonical JCS SHA-256 PlanHash and emit plan_ready.
-	plan, err := ce.buildExecutionPlan(ctx, principal, sess, userTurn.TurnSeq, ev, specialists, cogResp)
+	plan, err := ce.buildExecutionPlan(ctx, principal, sess, userTurn.TurnSeq, ev, targets, specialists, cogResp)
 	if err != nil {
 		return nil, err
+	}
+	pauseForApproval := shouldPauseForPlanApproval(mode, plan)
+	if !pauseForApproval {
+		if len(plan.Steps) == 0 {
+			plan.Status = kernel.PlanStatusExecuted
+		} else {
+			plan.Status = kernel.PlanStatusApproved
+		}
 	}
 
 	emit(kernel.ConverseProgressEvent{
@@ -206,7 +216,7 @@ func (ce *ConverseEngine) ConverseStream(
 	})
 
 	// 4. PlanGate check: pause with 0 executions when confirmation is required.
-	if shouldPauseForPlanApproval(mode, plan) {
+	if pauseForApproval {
 		if err := ce.cfg.Plans.SavePlan(ctx, principal, plan); err != nil {
 			return nil, err
 		}

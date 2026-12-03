@@ -1162,15 +1162,17 @@ func (x *CloseSessionResponse) GetSession() *Session {
 }
 
 type PlannedStep struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	StepIndex     int32                  `protobuf:"varint,1,opt,name=step_index,json=stepIndex,proto3" json:"step_index,omitempty"`
-	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	Target        string                 `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
-	SpecialistId  string                 `protobuf:"bytes,4,opt,name=specialist_id,json=specialistId,proto3" json:"specialist_id,omitempty"`
-	RequiresHitl  bool                   `protobuf:"varint,5,opt,name=requires_hitl,json=requiresHitl,proto3" json:"requires_hitl,omitempty"`
-	Rationale     string                 `protobuf:"bytes,6,opt,name=rationale,proto3" json:"rationale,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	StepIndex      int32                  `protobuf:"varint,1,opt,name=step_index,json=stepIndex,proto3" json:"step_index,omitempty"`
+	Kind           string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Target         string                 `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
+	SpecialistId   string                 `protobuf:"bytes,4,opt,name=specialist_id,json=specialistId,proto3" json:"specialist_id,omitempty"`
+	RequiresHitl   bool                   `protobuf:"varint,5,opt,name=requires_hitl,json=requiresHitl,proto3" json:"requires_hitl,omitempty"`
+	Rationale      string                 `protobuf:"bytes,6,opt,name=rationale,proto3" json:"rationale,omitempty"`
+	ParametersJson []byte                 `protobuf:"bytes,7,opt,name=parameters_json,json=parametersJson,proto3" json:"parameters_json,omitempty"`
+	SecretRefs     []string               `protobuf:"bytes,8,rep,name=secret_refs,json=secretRefs,proto3" json:"secret_refs,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PlannedStep) Reset() {
@@ -1243,6 +1245,20 @@ func (x *PlannedStep) GetRationale() string {
 		return x.Rationale
 	}
 	return ""
+}
+
+func (x *PlannedStep) GetParametersJson() []byte {
+	if x != nil {
+		return x.ParametersJson
+	}
+	return nil
+}
+
+func (x *PlannedStep) GetSecretRefs() []string {
+	if x != nil {
+		return x.SecretRefs
+	}
+	return nil
 }
 
 type ExecutionPlan struct {
@@ -1938,7 +1954,7 @@ const file_vraxter_v1_session_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x03 \x01(\tR\tsessionId\"E\n" +
 	"\x14CloseSessionResponse\x12-\n" +
-	"\asession\x18\x01 \x01(\v2\x13.vraxter.v1.SessionR\asession\"\xc0\x01\n" +
+	"\asession\x18\x01 \x01(\v2\x13.vraxter.v1.SessionR\asession\"\x8a\x02\n" +
 	"\vPlannedStep\x12\x1d\n" +
 	"\n" +
 	"step_index\x18\x01 \x01(\x05R\tstepIndex\x12\x12\n" +
@@ -1946,7 +1962,10 @@ const file_vraxter_v1_session_proto_rawDesc = "" +
 	"\x06target\x18\x03 \x01(\tR\x06target\x12#\n" +
 	"\rspecialist_id\x18\x04 \x01(\tR\fspecialistId\x12#\n" +
 	"\rrequires_hitl\x18\x05 \x01(\bR\frequiresHitl\x12\x1c\n" +
-	"\trationale\x18\x06 \x01(\tR\trationale\"\xb4\x02\n" +
+	"\trationale\x18\x06 \x01(\tR\trationale\x12'\n" +
+	"\x0fparameters_json\x18\a \x01(\fR\x0eparametersJson\x12\x1f\n" +
+	"\vsecret_refs\x18\b \x03(\tR\n" +
+	"secretRefs\"\xb4\x02\n" +
 	"\rExecutionPlan\x12\x17\n" +
 	"\aplan_id\x18\x01 \x01(\tR\x06planId\x12\x1d\n" +
 	"\n" +

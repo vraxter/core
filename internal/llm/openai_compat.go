@@ -123,6 +123,7 @@ func (c *openAICompatClient) Decide(ctx context.Context, req kernel.CognitiveReq
 		TopP:        c.cfg.TopP,
 	}
 
+	decisionSchema := DecisionJSONSchemaFor(req)
 	switch c.cfg.Mode {
 	case StructuredModeGuidedJSON:
 		wireReq.ResponseFormat = map[string]any{
@@ -130,7 +131,7 @@ func (c *openAICompatClient) Decide(ctx context.Context, req kernel.CognitiveReq
 			"json_schema": map[string]any{
 				"name":   decisionSchemaName,
 				"strict": true,
-				"schema": DecisionJSONSchema(),
+				"schema": decisionSchema,
 			},
 		}
 	case StructuredModeToolCalling:
@@ -141,7 +142,7 @@ func (c *openAICompatClient) Decide(ctx context.Context, req kernel.CognitiveReq
 					"name":        decisionSchemaName,
 					"description": "Emit strictly validated Vraxter ActionProposals.",
 					"strict":      true,
-					"parameters":  DecisionJSONSchema(),
+					"parameters":  decisionSchema,
 				},
 			},
 		}
@@ -256,50 +257,4 @@ func extractCompatDecisionPayload(parsed chatCompletionResponse, mode Structured
 		return nil, kernel.WrapError(kernel.ErrCognitiveInvalidOutput, "extractCompatDecisionPayload", "empty structured JSON content")
 	}
 	return []byte(msg.Content), nil
-}
-
-func buildStructuredMessages(req kernel.CognitiveRequest) ([]chatMessage, error) {
-	payload := map[string]any{
-		"tenant_id":         kernel.NormalizeTenantID(req.TenantID),
-		"vertical_id":       req.VerticalID,
-		"event":             req.Event,
-		"state_snapshot":    req.Snapshot,
-		"fast_path_summary": req.FastPathSummary,
-		"available_targets": req.AvailableTargets,
-	}
-	if strings.TrimSpace(req.SessionID) != "" {
-		payload["session_id"] = strings.TrimSpace(req.SessionID)
-	}
-	if len(req.SessionHistory) > 0 {
-		payload["session_history"] = req.SessionHistory
-	}
-	if len(req.Specialists) > 0 {
-		payload["specialists"] = req.Specialists
-	}
-	if len(req.RelevantPlaybooks) > 0 {
-		payload["relevant_playbooks"] = req.RelevantPlaybooks
-	}
-	if strings.TrimSpace(req.ModelProfileOverride) != "" {
-		payload["model_profile_override"] = strings.TrimSpace(req.ModelProfileOverride)
-	}
-	if len(req.SynthesisResults) > 0 {
-		payload["synthesis_results"] = req.SynthesisResults
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return nil, kernel.WrapError(kernel.ErrInvalidInput, "buildStructuredMessages", "failed to marshal cognitive request")
-	}
-	return []chatMessage{
-		{
-			Role: "system",
-			Content: "You are a deterministic Vraxter security decision and synthesis module. Emit ONLY valid JSON conforming strictly to the vraxter_decision schema. " +
-				"RULES: (1) If synthesis_results is NOT present and the operator asks to run, audit, probe, scan, check, or remediate something covered by available_targets, you MUST emit one or more concrete items in proposals (NEVER claim an action was initiated with proposals=[]) using the exact action_kind and target from available_targets, filling parameters strictly according to that target's input_schema, and set requires_synthesis=true for read-only audit skills. " +
-				"(2) When synthesis_results IS present, emit proposals=[] and write a clear, accurate consolidated assistant_message summarizing the real execution outputs. " +
-				"(3) Only use targets explicitly listed in available_targets; never invent targets or parameters outside input_schema, and always set secret_refs=[] (or omit it) unless the target explicitly lists allowed_secret_refs.",
-		},
-		{
-			Role:    "user",
-			Content: string(encoded),
-		},
-	}, nil
 }

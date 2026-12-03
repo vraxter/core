@@ -98,23 +98,29 @@ func (g *GeminiAdapter) Decide(ctx context.Context, req kernel.CognitiveRequest)
 	if req.MaxTokens > 0 {
 		genCfg["maxOutputTokens"] = req.MaxTokens
 	}
+	contents := make([]map[string]any, 0, len(messages)-1)
+	for _, m := range messages[1:] {
+		role := "user"
+		if m.Role == "assistant" {
+			role = "model"
+		}
+		contents = append(contents, map[string]any{
+			"role":  role,
+			"parts": []map[string]string{{"text": m.Content}},
+		})
+	}
 	wireReq := map[string]any{
 		"systemInstruction": map[string]any{
 			"parts": []map[string]string{{"text": messages[0].Content}},
 		},
-		"contents": []map[string]any{
-			{
-				"role":  "user",
-				"parts": []map[string]string{{"text": messages[1].Content}},
-			},
-		},
+		"contents": contents,
 		"tools": []map[string]any{
 			{
 				"functionDeclarations": []map[string]any{
 					{
 						"name":        decisionSchemaName,
 						"description": "Emit strictly validated Vraxter ActionProposals.",
-						"parameters":  geminiCompatibleSchema(),
+						"parameters":  geminiCompatibleSchemaFor(req),
 					},
 				},
 			},
@@ -196,17 +202,25 @@ func (g *GeminiAdapter) Decide(ctx context.Context, req kernel.CognitiveRequest)
 	}, nil
 }
 
-// geminiCompatibleSchema mirrors DecisionJSONSchema without Draft-07 $schema/additionalProperties keywords.
-func geminiCompatibleSchema() map[string]any {
+// geminiCompatibleSchemaFor mirrors DecisionJSONSchemaFor without Draft-07 $schema/additionalProperties keywords.
+func geminiCompatibleSchemaFor(req kernel.CognitiveRequest) map[string]any {
+	requiredTop := []string{"proposals"}
+	requiredProp := []string{"action_kind", "target", "parameters"}
+	if len(req.SynthesisResults) > 0 || req.Event.Kind == "converse_message" {
+		requiredTop = []string{"proposals", "assistant_message"}
+	}
+	if req.Event.Kind == "converse_message" && len(req.SynthesisResults) == 0 {
+		requiredProp = []string{"action_kind", "target", "parameters", "rationale"}
+	}
 	return map[string]any{
 		"type":     "OBJECT",
-		"required": []string{"proposals"},
+		"required": requiredTop,
 		"properties": map[string]any{
 			"proposals": map[string]any{
 				"type": "ARRAY",
 				"items": map[string]any{
 					"type":     "OBJECT",
-					"required": []string{"action_kind", "target", "parameters"},
+					"required": requiredProp,
 					"properties": map[string]any{
 						"action_kind": map[string]any{"type": "STRING", "enum": []string{string(kernel.ActionKindWASMSkill), string(kernel.ActionKindNativeActuator)}},
 						"target":      map[string]any{"type": "STRING"},

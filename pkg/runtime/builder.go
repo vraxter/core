@@ -273,7 +273,17 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		PredictHITL: gate.PredictRequiresHITL,
 		GetApproval: k.GetApproval,
 		HashPlan:    storage.ComputePlanHash,
-		Clock:       clock,
+		TokensUsed: func(tenantID, verticalID string) int {
+			k.cfgMu.RLock()
+			dec := k.decider
+			k.cfgMu.RUnlock()
+			if dec == nil || dec.Budget() == nil {
+				return 0
+			}
+			used, _ := dec.Budget().UsedInWindow(tenantID, verticalID)
+			return used
+		},
+		Clock: clock,
 	})
 	if err != nil {
 		rollback()

@@ -28,19 +28,64 @@ func (offlineSchemaLoader) Load(url string) (any, error) {
 // DecisionJSONSchema returns the strict Draft-07 JSON Schema enforced both in
 // provider Guided Decoding / Native Tool Calling and locally in StrictSchemaValidator.
 func DecisionJSONSchema() map[string]any {
+	return buildDecisionJSONSchema(false, false)
+}
+
+// DecisionJSONSchemaFor selects the strictest schema applicable to req:
+//   - Synthesis calls enforce proposals maxItems=0 + required assistant_message so
+//     guided decoders cannot emit unauthorized proposals during synthesis.
+//   - Interactive conversational turns require both proposals and assistant_message,
+//     plus a non-empty human-readable rationale on every planned step.
+//   - Autonomous OODA slow-path calls use the baseline DecisionJSONSchema.
+func DecisionJSONSchemaFor(req kernel.CognitiveRequest) map[string]any {
+	if len(req.SynthesisResults) > 0 && len(req.AvailableTargets) == 0 {
+		return buildDecisionJSONSchema(true, true)
+	}
+	if req.Event.Kind == "converse_message" {
+		return buildDecisionJSONSchema(false, true)
+	}
+	return DecisionJSONSchema()
+}
+
+func buildDecisionJSONSchema(forbidProposals, interactive bool) map[string]any {
+	requiredTop := []string{"proposals"}
+	assistantProp := map[string]any{
+		"type":      "string",
+		"maxLength": 8192,
+	}
+	if interactive {
+		requiredTop = []string{"proposals", "assistant_message"}
+		assistantProp["minLength"] = 1
+	}
+
+	requiredProposal := []string{"action_kind", "target", "parameters"}
+	rationaleProp := map[string]any{
+		"type":      "string",
+		"maxLength": 512,
+	}
+	if interactive && !forbidProposals {
+		requiredProposal = []string{"action_kind", "target", "parameters", "rationale"}
+		rationaleProp["minLength"] = 1
+	}
+
+	maxItems := 16
+	if forbidProposals {
+		maxItems = 0
+	}
+
 	return map[string]any{
 		"$schema":              "http://json-schema.org/draft-07/schema#",
 		"type":                 "object",
 		"additionalProperties": false,
-		"required":             []string{"proposals"},
+		"required":             requiredTop,
 		"properties": map[string]any{
 			"proposals": map[string]any{
 				"type":     "array",
-				"maxItems": 16,
+				"maxItems": maxItems,
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
-					"required":             []string{"action_kind", "target", "parameters"},
+					"required":             requiredProposal,
 					"properties": map[string]any{
 						"action_kind": map[string]any{
 							"type": "string",
@@ -62,17 +107,11 @@ func DecisionJSONSchema() map[string]any {
 								"maxLength": 128,
 							},
 						},
-						"rationale": map[string]any{
-							"type":      "string",
-							"maxLength": 512,
-						},
+						"rationale": rationaleProp,
 					},
 				},
 			},
-			"assistant_message": map[string]any{
-				"type":      "string",
-				"maxLength": 8192,
-			},
+			"assistant_message": assistantProp,
 			"requires_synthesis": map[string]any{
 				"type": "boolean",
 			},

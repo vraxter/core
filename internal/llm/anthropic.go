@@ -92,19 +92,24 @@ func (a *AnthropicAdapter) Decide(ctx context.Context, req kernel.CognitiveReque
 	if maxTok <= 0 {
 		maxTok = 1024
 	}
+	wireMessages := make([]map[string]string, 0, len(messages)-1)
+	for _, m := range messages[1:] {
+		wireMessages = append(wireMessages, map[string]string{
+			"role":    m.Role,
+			"content": m.Content,
+		})
+	}
 	wireReq := map[string]any{
 		"model":       a.model,
 		"max_tokens":  maxTok,
 		"temperature": 0,
 		"system":      messages[0].Content,
-		"messages": []map[string]string{
-			{"role": "user", "content": messages[1].Content},
-		},
+		"messages":    wireMessages,
 		"tools": []map[string]any{
 			{
 				"name":         decisionSchemaName,
 				"description":  "Emit strictly validated Vraxter ActionProposals.",
-				"input_schema": DecisionJSONSchema(),
+				"input_schema": DecisionJSONSchemaFor(req),
 			},
 		},
 		"tool_choice": map[string]string{

@@ -250,6 +250,7 @@ func (ce *ConverseEngine) executePlanAndSynthesize(
 		if synthErr != nil {
 			return nil, synthErr
 		}
+		ce.emitCognitiveTelemetry(ctx, sess.TenantID, sess.VerticalID, ev.ID, synthResp)
 		if strings.TrimSpace(synthResp.AssistantMessage) != "" {
 			assistantMsg = strings.TrimSpace(synthResp.AssistantMessage)
 		}
