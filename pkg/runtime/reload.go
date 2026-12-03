@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 
+	"github.com/vraxter/core/internal/netshield"
 	"github.com/vraxter/core/internal/ooda"
 	"github.com/vraxter/core/internal/sandbox"
 	"github.com/vraxter/core/pkg/config"
@@ -92,6 +93,8 @@ func (k *Kernel) UpdateConfig(ctx context.Context, principal kernel.Principal, n
 		MaxLimits:      nextCfg.DefaultSandboxLimits,
 	})
 	k.wasmRuntime.UpdateVerticalNetwork(buildVerticalSandboxNetwork(nextCfg.Security.Network))
+	nextPinned := buildPinnedSandboxEndpoints(nextCfg.Security.Network.PinnedLocal)
+	k.wasmRuntime.UpdateNetworkEndpoints(nextPinned, len(nextPinned) > 0)
 	if k.rbacLookup != nil {
 		k.rbacLookup.Update(nextCfg.Security.RBAC.Bindings)
 	}
@@ -165,6 +168,12 @@ func schedulesEqual(a, b []config.ScheduleConfig) bool {
 }
 
 func buildVerticalSandboxNetwork(netCfg config.NetworkAllowlistConfig) sandbox.VerticalNetworkPolicy {
+	// When AirgapMode forces default_mode="none" alongside explicit pinned_local
+	// endpoints, defer enforcement to NetShield AirgapMode + ExplicitLocalEndpoints
+	// intersected with each skill's declared allowed_cidrs & allowed_ports.
+	if netCfg.DefaultMode == kernel.NetworkModeNone && len(netCfg.PinnedLocal) > 0 {
+		return sandbox.VerticalNetworkPolicy{}
+	}
 	return sandbox.VerticalNetworkPolicy{
 		Enforced:       true,
 		DefaultMode:    netCfg.DefaultMode,
@@ -172,4 +181,15 @@ func buildVerticalSandboxNetwork(netCfg config.NetworkAllowlistConfig) sandbox.V
 		AllowedCIDRs:   append([]string(nil), netCfg.AllowedCIDRs...),
 		AllowedPorts:   append([]uint16(nil), netCfg.AllowedPorts...),
 	}
+}
+
+func buildPinnedSandboxEndpoints(pins []config.ExplicitEndpointConfig) []netshield.Endpoint {
+	if len(pins) == 0 {
+		return nil
+	}
+	out := make([]netshield.Endpoint, 0, len(pins))
+	for _, p := range pins {
+		out = append(out, netshield.Endpoint{Host: p.Host, Port: p.Port})
+	}
+	return out
 }

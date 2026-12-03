@@ -78,6 +78,7 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		rollback()
 		return nil, err
 	}
+	pinnedEps := buildPinnedSandboxEndpoints(cfg.Security.Network.PinnedLocal)
 	wasmRuntime, err := sandbox.NewRuntime(sandbox.RuntimeConfig{
 		WorkDir: cfg.Security.Crypto.SandboxWorkDir,
 		Verifier: sandbox.VerifierConfig{
@@ -87,8 +88,10 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 			AirgapMode:     cfg.Security.AirgapMode,
 			MaxLimits:      cfg.DefaultSandboxLimits,
 		},
-		VerticalNetwork: buildVerticalSandboxNetwork(cfg.Security.Network),
-		SecretBroker:    broker,
+		VerticalNetwork:        buildVerticalSandboxNetwork(cfg.Security.Network),
+		ExplicitLocalEndpoints: pinnedEps,
+		AllowPrivateExplicit:   len(pinnedEps) > 0,
+		SecretBroker:           broker,
 	})
 	if err != nil {
 		rollback()
