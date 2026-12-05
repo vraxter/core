@@ -27,6 +27,11 @@ func (ce *ConverseEngine) ResolvePlan(
 	if err := principal.Validate(); err != nil {
 		return nil, err
 	}
+	if req.Approved {
+		if preErr := ce.verifyPlanApprovalConstraints(ctx, principal, req); preErr != nil {
+			return nil, ce.auditDenialIfNeeded(ctx, principal, "ResolvePlan:"+req.PlanID, preErr)
+		}
+	}
 
 	plan, err := ce.cfg.Plans.ResolvePlan(ctx, principal, req.SessionID, req.PlanID, req.Approved)
 	if err != nil {
@@ -35,25 +40,36 @@ func (ce *ConverseEngine) ResolvePlan(
 
 	auditKind := kernel.AuditPlanRejected
 	summary := fmt.Sprintf("execution plan %s rejected by %s", plan.PlanID, principal.ID)
+	approvedBy := ""
 	if req.Approved {
 		auditKind = kernel.AuditPlanApproved
 		summary = fmt.Sprintf("execution plan %s approved by %s", plan.PlanID, principal.ID)
+		approvedBy = principal.ID
 	}
 	auditPayload, _ := json.Marshal(map[string]any{
-		"plan_id":    plan.PlanID,
-		"plan_hash":  plan.PlanHash,
-		"session_id": plan.SessionID,
-		"approved":   req.Approved,
+		"plan_id":                plan.PlanID,
+		"plan_hash":              plan.PlanHash,
+		"policy_hash":            plan.PolicyHash,
+		"execution_context_hash": plan.ExecutionContextHash,
+		"session_id":             plan.SessionID,
+		"approved":               req.Approved,
 	})
 	if _, auditErr := ce.cfg.Audit.Append(ctx, kernel.AuditEntryInput{
-		TenantID:      plan.TenantID,
-		VerticalID:    plan.VerticalID,
-		PrincipalID:   principal.ID,
-		PrincipalRole: principal.Role,
-		Kind:          auditKind,
-		CorrelationID: plan.CorrelationID,
-		Summary:       summary,
-		Payload:       auditPayload,
+		TenantID:             plan.TenantID,
+		VerticalID:           plan.VerticalID,
+		PrincipalID:          principal.ID,
+		PrincipalRole:        principal.Role,
+		Kind:                 auditKind,
+		CorrelationID:        plan.CorrelationID,
+		ConfigHash:           plan.ConfigHash,
+		PolicyHash:           plan.PolicyHash,
+		ExecutionContextHash: plan.ExecutionContextHash,
+		KernelVersion:        ce.cfg.KernelVersion,
+		PlanHash:             plan.PlanHash,
+		RequestedBy:          plan.RequestedBy,
+		ApprovedBy:           approvedBy,
+		Summary:              summary,
+		Payload:              auditPayload,
 	}); auditErr != nil {
 		return nil, kernel.WrapError(kernel.ErrAuditFailure, "ResolvePlan", auditErr.Error())
 	}

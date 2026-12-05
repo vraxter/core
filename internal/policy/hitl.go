@@ -12,6 +12,7 @@ import (
 
 	"github.com/vraxter/core/internal/crypto"
 	"github.com/vraxter/core/internal/storage"
+	"github.com/vraxter/core/pkg/config"
 	"github.com/vraxter/core/pkg/kernel"
 )
 
@@ -92,6 +93,19 @@ func (m *HITLManager) CreateTicketWithRule(
 	actionHash string,
 	ttl time.Duration,
 ) (kernel.ApprovalTicket, error) {
+	return m.CreateTicketWithContext(ctx, decisionID, ruleID, requestedBy, reason, proposal, actionHash, config.ConfigHashes{}, ttl)
+}
+
+// CreateTicketWithContext mints a pending ApprovalTicket bound to the exact
+// canonical action_hash, policy_hash, execution_context_hash, and config_hash.
+func (m *HITLManager) CreateTicketWithContext(
+	ctx context.Context,
+	decisionID, ruleID, requestedBy, reason string,
+	proposal kernel.ActionProposal,
+	actionHash string,
+	hashes config.ConfigHashes,
+	ttl time.Duration,
+) (kernel.ApprovalTicket, error) {
 	if ttl <= 0 {
 		return kernel.ApprovalTicket{}, kernel.WrapError(kernel.ErrInvalidConfig, "HITLManager.CreateTicket", "approval TTL must be strictly positive")
 	}
@@ -117,19 +131,22 @@ func (m *HITLManager) CreateTicketWithRule(
 
 	now := m.clock().UTC()
 	ticket := kernel.ApprovalTicket{
-		ApprovalID:  approvalUUID.String(),
-		TenantID:    proposal.TenantID,
-		VerticalID:  proposal.VerticalID,
-		DecisionID:  decisionID,
-		RuleID:      strings.TrimSpace(ruleID),
-		ActionHash:  computedHash,
-		Nonce:       nonceHex,
-		State:       kernel.ApprovalStatePending,
-		Proposal:    proposal.Clone(),
-		RequestedBy: strings.TrimSpace(requestedBy),
-		Reason:      strings.TrimSpace(reason),
-		CreatedAt:   now,
-		ExpiresAt:   now.Add(ttl),
+		ApprovalID:           approvalUUID.String(),
+		TenantID:             proposal.TenantID,
+		VerticalID:           proposal.VerticalID,
+		DecisionID:           decisionID,
+		RuleID:               strings.TrimSpace(ruleID),
+		ActionHash:           computedHash,
+		PolicyHash:           strings.TrimSpace(hashes.PolicyHash),
+		ExecutionContextHash: strings.TrimSpace(hashes.ExecutionContextHash),
+		ConfigHash:           strings.TrimSpace(hashes.ConfigHash),
+		Nonce:                nonceHex,
+		State:                kernel.ApprovalStatePending,
+		Proposal:             proposal.Clone(),
+		RequestedBy:          strings.TrimSpace(requestedBy),
+		Reason:               strings.TrimSpace(reason),
+		CreatedAt:            now,
+		ExpiresAt:            now.Add(ttl),
 	}
 	if err := m.store.Create(ctx, ticket); err != nil {
 		return kernel.ApprovalTicket{}, err
@@ -196,6 +213,17 @@ func (m *HITLManager) ResolveApproval(ctx context.Context, req kernel.ApprovalRe
 		recomputed, hashErr := ComputeActionHash(ticket.Proposal)
 		if hashErr != nil || !crypto.ConstantTimeEqual([]byte(recomputed), []byte(ticket.ActionHash)) {
 			return "", "", "", kernel.WrapError(kernel.ErrApprovalTampered, "HITLManager.ResolveApproval", "persisted proposal hash does not match action_hash")
+		}
+		if strings.TrimSpace(req.ExpectedActionHash) != "" && !crypto.ConstantTimeEqual([]byte(strings.TrimSpace(req.ExpectedActionHash)), []byte(ticket.ActionHash)) {
+			return "", "", "", kernel.WrapError(kernel.ErrApprovalTampered, "HITLManager.ResolveApproval", "caller expected_action_hash does not match ticket action_hash")
+		}
+		if strings.TrimSpace(req.ExpectedPolicyHash) != "" && ticket.PolicyHash != "" &&
+			!crypto.ConstantTimeEqual([]byte(strings.TrimSpace(req.ExpectedPolicyHash)), []byte(ticket.PolicyHash)) {
+			return "", "", "", kernel.WrapError(kernel.ErrApprovalContextChanged, "HITLManager.ResolveApproval", "caller expected_policy_hash does not match ticket policy_hash")
+		}
+		if strings.TrimSpace(req.ExpectedExecutionContextHash) != "" && ticket.ExecutionContextHash != "" &&
+			!crypto.ConstantTimeEqual([]byte(strings.TrimSpace(req.ExpectedExecutionContextHash)), []byte(ticket.ExecutionContextHash)) {
+			return "", "", "", kernel.WrapError(kernel.ErrApprovalContextChanged, "HITLManager.ResolveApproval", "caller expected_execution_context_hash does not match ticket execution_context_hash")
 		}
 
 		if req.Decision == kernel.ApprovalReject {

@@ -212,6 +212,45 @@ CREATE VIRTUAL TABLE IF NOT EXISTS playbooks_fts USING fts5(
 );
 `,
 		},
+		{
+			version: 6,
+			ddl: `
+CREATE TABLE IF NOT EXISTS operations (
+	operation_id           TEXT PRIMARY KEY,
+	proposal_id            TEXT NOT NULL,
+	tenant_id              TEXT NOT NULL,
+	vertical_id            TEXT NOT NULL,
+	target                 TEXT NOT NULL,
+	action_hash            TEXT NOT NULL,
+	idempotency_key        TEXT NOT NULL DEFAULT '',
+	authorization_state    TEXT NOT NULL,
+	execution_state        TEXT NOT NULL,
+	external_effect_state  TEXT NOT NULL,
+	reconciliation_state   TEXT NOT NULL,
+	key_version            INTEGER NOT NULL DEFAULT 1,
+	record_ciphertext      BLOB NOT NULL,
+	created_at             TEXT NOT NULL,
+	updated_at             TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_operations_scope_exec
+	ON operations (tenant_id, vertical_id, execution_state, reconciliation_state);
+
+CREATE INDEX IF NOT EXISTS idx_operations_idempotency
+	ON operations (tenant_id, vertical_id, idempotency_key);
+
+ALTER TABLE audit_entries ADD COLUMN config_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN policy_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN execution_context_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN kernel_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN objective_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN plan_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN requested_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN approved_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN skill_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN wasm_sha256 TEXT NOT NULL DEFAULT '';
+`,
+		},
 	}
 }
 

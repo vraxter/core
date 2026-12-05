@@ -52,21 +52,24 @@ const (
 // Resumption strictly requires matching approval_id, constant-time nonce, valid
 // TTL, and unchanged canonical action_hash.
 type ApprovalTicket struct {
-	ApprovalID  string         `json:"approval_id"`
-	TenantID    string         `json:"tenant_id"`
-	VerticalID  string         `json:"vertical_id"`
-	DecisionID  string         `json:"decision_id"`
-	RuleID      string         `json:"rule_id,omitempty"`
-	ActionHash  string         `json:"action_hash"`
-	Nonce       string         `json:"nonce,omitempty"`
-	State       ApprovalState  `json:"state"`
-	Proposal    ActionProposal `json:"proposal"`
-	RequestedBy string         `json:"requested_by"`
-	ResolvedBy  string         `json:"resolved_by,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
-	CreatedAt   time.Time      `json:"created_at"`
-	ExpiresAt   time.Time      `json:"expires_at"`
-	ResolvedAt  *time.Time     `json:"resolved_at,omitempty"`
+	ApprovalID           string         `json:"approval_id"`
+	TenantID             string         `json:"tenant_id"`
+	VerticalID           string         `json:"vertical_id"`
+	DecisionID           string         `json:"decision_id"`
+	RuleID               string         `json:"rule_id,omitempty"`
+	ActionHash           string         `json:"action_hash"`
+	PolicyHash           string         `json:"policy_hash,omitempty"`
+	ExecutionContextHash string         `json:"execution_context_hash,omitempty"`
+	ConfigHash           string         `json:"config_hash,omitempty"`
+	Nonce                string         `json:"nonce,omitempty"`
+	State                ApprovalState  `json:"state"`
+	Proposal             ActionProposal `json:"proposal"`
+	RequestedBy          string         `json:"requested_by"`
+	ResolvedBy           string         `json:"resolved_by,omitempty"`
+	Reason               string         `json:"reason,omitempty"`
+	CreatedAt            time.Time      `json:"created_at"`
+	ExpiresAt            time.Time      `json:"expires_at"`
+	ResolvedAt           *time.Time     `json:"resolved_at,omitempty"`
 }
 
 // Normalize canonicalizes TenantID and trims whitespace.
@@ -87,13 +90,16 @@ const (
 
 // ApprovalResolution carries the inputs required to resolve a pending HITL ticket.
 type ApprovalResolution struct {
-	ApprovalID string           `json:"approval_id"`
-	TenantID   string           `json:"tenant_id"`
-	VerticalID string           `json:"vertical_id"`
-	Nonce      string           `json:"nonce"`
-	Decision   ApprovalDecision `json:"decision"`
-	Approver   Principal        `json:"approver"`
-	Reason     string           `json:"reason,omitempty"`
+	ApprovalID                   string           `json:"approval_id"`
+	TenantID                     string           `json:"tenant_id"`
+	VerticalID                   string           `json:"vertical_id"`
+	Nonce                        string           `json:"nonce"`
+	ExpectedActionHash           string           `json:"expected_action_hash,omitempty"`
+	ExpectedPolicyHash           string           `json:"expected_policy_hash,omitempty"`
+	ExpectedExecutionContextHash string           `json:"expected_execution_context_hash,omitempty"`
+	Decision                     ApprovalDecision `json:"decision"`
+	Approver                     Principal        `json:"approver"`
+	Reason                       string           `json:"reason,omitempty"`
 }
 
 // ApprovalResolutionResult returns the updated ticket and, when approved, the

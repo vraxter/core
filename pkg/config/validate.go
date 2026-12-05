@@ -34,6 +34,9 @@ func Validate(cfg VerticalConfig) error {
 	if err := validateSchedules(cfg.Schedules); err != nil {
 		return err
 	}
+	if err := validateGovernance(cfg.Governance); err != nil {
+		return err
+	}
 	if err := validateSecurity(cfg.Security); err != nil {
 		return err
 	}

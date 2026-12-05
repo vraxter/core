@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/vraxter/core/pkg/config"
 	"github.com/vraxter/core/pkg/kernel"
 )
 
@@ -40,9 +41,12 @@ type ConverseConfig struct {
 	Catalog     CatalogProvider
 	PredictHITL HITLPredictor
 	GetApproval ApprovalGetter
-	HashPlan    PlanHasher
-	TokensUsed  func(tenantID, verticalID string) int
-	Clock       func() time.Time
+	HashPlan      PlanHasher
+	ContextHashes func(tenantID, verticalID string, targets []string) config.ConfigHashes
+	FourEyes      func(tenantID, verticalID string) bool
+	KernelVersion string
+	TokensUsed    func(tenantID, verticalID string) int
+	Clock         func() time.Time
 }
 
 // ConverseEngine orchestrates natural-language sessions with real-time progress

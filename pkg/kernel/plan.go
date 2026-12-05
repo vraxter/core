@@ -38,6 +38,7 @@ const (
 	PlanStatusApproved            PlanStatus = "approved"
 	PlanStatusRejected            PlanStatus = "rejected"
 	PlanStatusExecuted            PlanStatus = "executed"
+	PlanStatusInvalidated         PlanStatus = "invalidated"
 )
 
 // PlannedStep describes one discrete, policy-checked step inside an ExecutionPlan.
@@ -60,16 +61,20 @@ type ExecutionPlan struct {
 	SessionID         string        `json:"session_id"`
 	TurnSeq           uint64        `json:"turn_seq"`
 	CorrelationID     string        `json:"correlation_id,omitempty"`
-	PlanHash          string        `json:"plan_hash"`
-	Summary           string        `json:"summary"`
-	Steps             []PlannedStep  `json:"steps"`
-	Artifacts         []ArtifactSpec `json:"artifacts,omitempty"`
-	RequiresSynthesis bool           `json:"requires_synthesis,omitempty"`
-	AssistantMessage  string        `json:"assistant_message,omitempty"`
-	Status            PlanStatus    `json:"status"`
-	CreatedAt         time.Time     `json:"created_at"`
-	ResolvedAt        *time.Time    `json:"resolved_at,omitempty"`
-	ResolvedBy        string        `json:"resolved_by,omitempty"`
+	PlanHash             string         `json:"plan_hash"`
+	PolicyHash           string         `json:"policy_hash,omitempty"`
+	ExecutionContextHash string         `json:"execution_context_hash,omitempty"`
+	ConfigHash           string         `json:"config_hash,omitempty"`
+	RequestedBy          string         `json:"requested_by,omitempty"`
+	Summary              string         `json:"summary"`
+	Steps                []PlannedStep  `json:"steps"`
+	Artifacts            []ArtifactSpec `json:"artifacts,omitempty"`
+	RequiresSynthesis    bool           `json:"requires_synthesis,omitempty"`
+	AssistantMessage     string         `json:"assistant_message,omitempty"`
+	Status               PlanStatus     `json:"status"`
+	CreatedAt            time.Time      `json:"created_at"`
+	ResolvedAt           *time.Time     `json:"resolved_at,omitempty"`
+	ResolvedBy           string         `json:"resolved_by,omitempty"`
 }
 
 // ConverseStage enumerates the real-time live progress stages emitted by
@@ -102,13 +107,16 @@ type ConverseRequest struct {
 
 // ResolvePlanRequest approves or rejects a pending ExecutionPlan.
 type ResolvePlanRequest struct {
-	TenantID   string    `json:"tenant_id"`
-	VerticalID string    `json:"vertical_id"`
-	SessionID  string    `json:"session_id"`
-	PlanID     string    `json:"plan_id"`
-	Principal  Principal `json:"principal"`
-	Role       Role      `json:"role"`
-	Approved   bool      `json:"approved"`
+	TenantID                     string    `json:"tenant_id"`
+	VerticalID                   string    `json:"vertical_id"`
+	SessionID                    string    `json:"session_id"`
+	PlanID                       string    `json:"plan_id"`
+	ExpectedPlanHash             string    `json:"expected_plan_hash,omitempty"`
+	ExpectedPolicyHash           string    `json:"expected_policy_hash,omitempty"`
+	ExpectedExecutionContextHash string    `json:"expected_execution_context_hash,omitempty"`
+	Principal                    Principal `json:"principal"`
+	Role                         Role      `json:"role"`
+	Approved                     bool      `json:"approved"`
 }
 
 // ConverseResponse captures the final consolidated result of a conversational turn.

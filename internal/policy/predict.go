@@ -2,7 +2,9 @@ package policy
 
 import (
 	"context"
+	"strings"
 
+	"github.com/vraxter/core/internal/crypto"
 	"github.com/vraxter/core/pkg/config"
 	"github.com/vraxter/core/pkg/kernel"
 )
@@ -48,6 +50,105 @@ func (g *Gate) PredictRequiresHITL(ctx context.Context, principal kernel.Princip
 	return matched.Effect == kernel.EffectRequireApproval
 }
 
+// EffectiveIdempotencyContract applies conservative policy overrides on top of
+// a skill's signed IdempotencyContract. Ephemeral skills and rules declaring
+// ForbidAutoRetry unconditionally disable RetrySafe.
+func (g *Gate) EffectiveIdempotencyContract(
+	tenantID, verticalID, ruleID string,
+	trustTier kernel.TrustTier,
+	declared kernel.IdempotencyContract,
+) kernel.IdempotencyContract {
+	eff := declared
+	if trustTier == kernel.TrustTierEphemeral {
+		eff.RetrySafe = false
+		if eff.Mutating {
+			eff.RequiresReconciliation = true
+		}
+	}
+	if g == nil {
+		return eff
+	}
+	g.mu.RLock()
+	rs := g.verticals[verticalScopeKey(tenantID, verticalID)]
+	g.mu.RUnlock()
+	if rs != nil && ruleID != "" {
+		for _, r := range rs.rules {
+			if r.cfg.ID == ruleID && r.cfg.ForbidAutoRetry {
+				eff.RetrySafe = false
+				break
+			}
+		}
+	}
+	return eff
+}
+
+// EffectiveFourEyes reports whether requester != approver is enforced for the
+// given tenant/vertical and optional matched ruleID.
+func (g *Gate) EffectiveFourEyes(tenantID, verticalID, ruleID string) bool {
+	if g == nil {
+		return false
+	}
+	g.mu.RLock()
+	rs := g.verticals[verticalScopeKey(tenantID, verticalID)]
+	g.mu.RUnlock()
+	if rs == nil {
+		return false
+	}
+	var ruleOverride *bool
+	if ruleID != "" {
+		for _, r := range rs.rules {
+			if r.cfg.ID == ruleID {
+				ruleOverride = r.cfg.FourEyes
+				break
+			}
+		}
+	}
+	return rs.cfg.Governance.EffectiveFourEyes(ruleOverride)
+}
+
+// ComputeContextHashes computes the current three canonical hashes for a target
+// list in (tenantID, verticalID) for PlanGate and HITL binding.
+func (g *Gate) ComputeContextHashes(tenantID, verticalID string, targets []string) config.ConfigHashes {
+	if g == nil {
+		return config.ConfigHashes{}
+	}
+	g.mu.RLock()
+	rs := g.verticals[verticalScopeKey(tenantID, verticalID)]
+	g.mu.RUnlock()
+	if rs == nil {
+		return config.ConfigHashes{}
+	}
+	var digests []config.SkillBindingDigest
+	if g.skillDigestLookup != nil {
+		for _, t := range targets {
+			if d, ok := g.skillDigestLookup(tenantID, verticalID, t); ok {
+				digests = append(digests, d)
+			}
+		}
+	}
+	execHash, _ := config.ComputeExecutionContextHash(rs.cfg, digests)
+	return config.ConfigHashes{
+		ConfigHash:           rs.configHash,
+		PolicyHash:           rs.policyHash,
+		ExecutionContextHash: execHash,
+	}
+}
+
+func (g *Gate) computeProposalHashes(rs *policyRuleSet, proposal kernel.ActionProposal) config.ConfigHashes {
+	var digests []config.SkillBindingDigest
+	if proposal.ActionKind == kernel.ActionKindWASMSkill && g.skillDigestLookup != nil {
+		if d, ok := g.skillDigestLookup(proposal.TenantID, proposal.VerticalID, proposal.Target); ok {
+			digests = append(digests, d)
+		}
+	}
+	execHash, _ := config.ComputeExecutionContextHash(rs.cfg, digests)
+	return config.ConfigHashes{
+		ConfigHash:           rs.configHash,
+		PolicyHash:           rs.policyHash,
+		ExecutionContextHash: execHash,
+	}
+}
+
 func (g *Gate) resolveApprovalChecked(ctx context.Context, req kernel.ApprovalResolution) (kernel.ApprovalResolutionResult, error) {
 	if g.hitl == nil {
 		return kernel.ApprovalResolutionResult{}, kernel.WrapError(kernel.ErrDenied, "PolicyGate.ResolveApproval", "HITLManager not configured")
@@ -57,6 +158,36 @@ func (g *Gate) resolveApprovalChecked(ctx context.Context, req kernel.ApprovalRe
 		if err == nil {
 			if denyErr := g.checkActiveExplicitDeny(ctx, req.Approver, ticket.Proposal); denyErr != nil {
 				return kernel.ApprovalResolutionResult{}, denyErr
+			}
+			// Four-eyes enforcement: requester cannot self-approve when enabled.
+			if g.EffectiveFourEyes(ticket.TenantID, ticket.VerticalID, ticket.RuleID) {
+				reqBy := strings.TrimSpace(ticket.RequestedBy)
+				appBy := strings.TrimSpace(req.Approver.ID)
+				if reqBy != "" && strings.EqualFold(reqBy, appBy) {
+					return kernel.ApprovalResolutionResult{}, kernel.WrapError(
+						kernel.ErrFourEyesViolation,
+						"PolicyGate.ResolveApproval",
+						"requester "+reqBy+" cannot approve own HITL ticket under four-eyes governance",
+					)
+				}
+			}
+			// Verify policy_hash and execution_context_hash remain unchanged since request.
+			cur := g.ComputeContextHashes(ticket.TenantID, ticket.VerticalID, []string{ticket.Proposal.Target})
+			if ticket.PolicyHash != "" && cur.PolicyHash != "" &&
+				!crypto.ConstantTimeEqual([]byte(ticket.PolicyHash), []byte(cur.PolicyHash)) {
+				return kernel.ApprovalResolutionResult{}, kernel.WrapError(
+					kernel.ErrApprovalContextChanged,
+					"PolicyGate.ResolveApproval",
+					"policy_hash changed since approval ticket was created",
+				)
+			}
+			if ticket.ExecutionContextHash != "" && cur.ExecutionContextHash != "" &&
+				!crypto.ConstantTimeEqual([]byte(ticket.ExecutionContextHash), []byte(cur.ExecutionContextHash)) {
+				return kernel.ApprovalResolutionResult{}, kernel.WrapError(
+					kernel.ErrApprovalContextChanged,
+					"PolicyGate.ResolveApproval",
+					"execution_context_hash changed since approval ticket was created",
+				)
 			}
 		}
 	}
@@ -80,4 +211,36 @@ func (g *Gate) checkActiveExplicitDeny(ctx context.Context, approver kernel.Prin
 		return kernel.WrapError(kernel.ErrPolicyDenied, "PolicyGate.ResolveApproval", "approval blocked by active deny rule "+matched.ID)
 	}
 	return nil
+}
+
+func evaluateConfigChangeDecision(prev, next config.VerticalConfig) ConfigChangeDecision {
+	isAirgapDown := prev.Security.AirgapMode && !next.Security.AirgapMode
+	if isAirgapDown {
+		_, reasons := config.DetectGovernanceDowngrade(prev, next)
+		return ConfigChangeDecision{
+			Allowed:               true,
+			RequireAuditKind:      kernel.AuditAirgapDowngrade,
+			IsAirgapDowngrade:     true,
+			IsGovernanceDowngrade: true,
+			DowngradeReasons:      reasons,
+			RequireFailClosedLog:  true,
+			Reason:                "security_admin authorized AirgapMode downgrade (fail-closed audit mandatory)",
+		}
+	}
+	if isGovDown, reasons := config.DetectGovernanceDowngrade(prev, next); isGovDown {
+		return ConfigChangeDecision{
+			Allowed:               true,
+			RequireAuditKind:      kernel.AuditGovernanceDowngrade,
+			IsGovernanceDowngrade: true,
+			DowngradeReasons:      reasons,
+			RequireFailClosedLog:  true,
+			Reason:                "security_admin authorized effective governance relaxation: " + strings.Join(reasons, "; "),
+		}
+	}
+	return ConfigChangeDecision{
+		Allowed:              true,
+		RequireAuditKind:     kernel.AuditConfigChanged,
+		RequireFailClosedLog: true,
+		Reason:               "security_admin authorized runtime configuration update",
+	}
 }

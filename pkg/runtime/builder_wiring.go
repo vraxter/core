@@ -44,17 +44,19 @@ func (d *dynamicRBACLookup) Update(bindings []config.RoleBinding) {
 }
 
 type persistenceBundle struct {
-	db            *storage.DB
-	keyRing       *crypto.KeyRing
-	secretStore   *storage.SecretStore
-	approvalStore *storage.ApprovalStore
-	sessionStore  *storage.SessionStore
-	planStore     *storage.PlanStore
-	topologyStore *storage.TopologyStore
-	playbookStore *storage.PlaybookStore
-	rbacLookup    *dynamicRBACLookup
-	redactor      *audit.Redactor
-	ledger        *audit.Ledger
+	db             *storage.DB
+	keyRing        *crypto.KeyRing
+	fieldCipher    *storage.FieldCipher
+	secretStore    *storage.SecretStore
+	approvalStore  *storage.ApprovalStore
+	operationStore *storage.OperationStore
+	sessionStore   *storage.SessionStore
+	planStore      *storage.PlanStore
+	topologyStore  *storage.TopologyStore
+	playbookStore  *storage.PlaybookStore
+	rbacLookup     *dynamicRBACLookup
+	redactor       *audit.Redactor
+	ledger         *audit.Ledger
 }
 
 func (b *Builder) resolveConfig() (config.VerticalConfig, error) {
@@ -98,6 +100,9 @@ func (b *Builder) resolveConfig() (config.VerticalConfig, error) {
 	if err := config.Validate(cfg); err != nil {
 		return config.VerticalConfig{}, err
 	}
+	if err := config.ValidateProfileFloor(b.opts.profileFloor, cfg); err != nil {
+		return config.VerticalConfig{}, err
+	}
 	return cfg, nil
 }
 
@@ -107,6 +112,11 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 		return persistenceBundle{}, err
 	}
 	*cleanups = append(*cleanups, func() { _ = db.Close() })
+	if b.opts.sqliteQuickCheck {
+		if err := db.QuickCheck(ctx); err != nil {
+			return persistenceBundle{}, err
+		}
+	}
 
 	defer func() {
 		crypto.Zeroize(b.opts.masterKey)
@@ -212,19 +222,25 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 	if err != nil {
 		return persistenceBundle{}, err
 	}
+	operationStore, err := storage.NewOperationStore(db, fieldCipher)
+	if err != nil {
+		return persistenceBundle{}, err
+	}
 
 	return persistenceBundle{
-		db:            db,
-		keyRing:       keyRing,
-		secretStore:   secretStore,
-		approvalStore: approvalStore,
-		sessionStore:  sessionStore,
-		planStore:     planStore,
-		topologyStore: topologyStore,
-		playbookStore: playbookStore,
-		rbacLookup:    rbacLookup,
-		redactor:      redactor,
-		ledger:        ledger,
+		db:             db,
+		keyRing:        keyRing,
+		fieldCipher:    fieldCipher,
+		secretStore:    secretStore,
+		approvalStore:  approvalStore,
+		operationStore: operationStore,
+		sessionStore:   sessionStore,
+		planStore:      planStore,
+		topologyStore:  topologyStore,
+		playbookStore:  playbookStore,
+		rbacLookup:     rbacLookup,
+		redactor:       redactor,
+		ledger:         ledger,
 	}, nil
 }
 

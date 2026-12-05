@@ -21,6 +21,7 @@ const (
 	DomainDBFieldEncryption = "vraxter/core/v1/db-field-encryption"
 	DomainAuditSigning      = "vraxter/core/v1/audit-signing"
 	DomainBackupSealing     = "vraxter/core/v1/backup-sealing"
+	DomainAOTCacheMAC       = "vraxter/core/v1/aot-cache-mac"
 )
 
 // KeyRing holds independent domain-separated sub-keys derived from one MasterKey.
@@ -29,6 +30,7 @@ type KeyRing struct {
 	closed        bool
 	dbFieldKey    []byte
 	backupSealKey []byte
+	aotCacheKey   []byte
 	auditSeed     []byte
 	auditPriv     ed25519.PrivateKey
 	auditPub      ed25519.PublicKey
@@ -83,6 +85,13 @@ func NewKeyRing(masterKey, salt []byte) (*KeyRing, error) {
 		Zeroize(auditSeed)
 		return nil, err
 	}
+	aotKey, err := DeriveSubKey(masterKey, salt, DomainAOTCacheMAC, 32)
+	if err != nil {
+		Zeroize(dbKey)
+		Zeroize(auditSeed)
+		Zeroize(backupKey)
+		return nil, err
+	}
 
 	auditPriv := ed25519.NewKeyFromSeed(auditSeed)
 	auditPub := make(ed25519.PublicKey, ed25519.PublicKeySize)
@@ -91,6 +100,7 @@ func NewKeyRing(masterKey, salt []byte) (*KeyRing, error) {
 	return &KeyRing{
 		dbFieldKey:    dbKey,
 		backupSealKey: backupKey,
+		aotCacheKey:   aotKey,
 		auditSeed:     auditSeed,
 		auditPriv:     auditPriv,
 		auditPub:      auditPub,
@@ -151,6 +161,22 @@ func (kr *KeyRing) AuditPublicKey() ed25519.PublicKey {
 	return cp
 }
 
+// AOTCacheMACKey returns a defensive copy of the HKDF-derived 32-byte MAC key
+// used to authenticate disk-backed Wazero AOT compilation caches.
+func (kr *KeyRing) AOTCacheMACKey() ([]byte, error) {
+	if kr == nil {
+		return nil, kernel.WrapError(kernel.ErrCryptoFailure, "KeyRing.AOTCacheMACKey", "keyring is closed")
+	}
+	kr.mu.RLock()
+	defer kr.mu.RUnlock()
+	if kr.closed {
+		return nil, kernel.WrapError(kernel.ErrCryptoFailure, "KeyRing.AOTCacheMACKey", "keyring is closed")
+	}
+	cp := make([]byte, len(kr.aotCacheKey))
+	copy(cp, kr.aotCacheKey)
+	return cp, nil
+}
+
 // Close marks the KeyRing closed and scrubs all derived secret material from memory.
 func (kr *KeyRing) Close() {
 	if kr == nil {
@@ -161,6 +187,7 @@ func (kr *KeyRing) Close() {
 	kr.closed = true
 	Zeroize(kr.dbFieldKey)
 	Zeroize(kr.backupSealKey)
+	Zeroize(kr.aotCacheKey)
 	Zeroize(kr.auditSeed)
 	Zeroize(kr.auditPriv)
 }

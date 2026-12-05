@@ -73,10 +73,11 @@ type SkillManifest struct {
 	SigningKeyID   string          `json:"signing_key_id,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
 	OutputSchema   json.RawMessage `json:"output_schema"`
-	Limits         ResourceLimits  `json:"limits"`
-	Network        NetworkPolicy   `json:"network"`
-	SecretRefs     []SecretBinding `json:"secret_refs,omitempty"`
-	AllowedImports []string        `json:"allowed_imports,omitempty"`
+	Limits         ResourceLimits      `json:"limits"`
+	Network        NetworkPolicy       `json:"network"`
+	SecretRefs     []SecretBinding     `json:"secret_refs,omitempty"`
+	AllowedImports []string            `json:"allowed_imports,omitempty"`
+	Idempotency    IdempotencyContract `json:"idempotency,omitempty"`
 }
 
 // Normalize canonicalizes TenantID and identifier whitespace.
@@ -106,8 +107,9 @@ type SkillInfo struct {
 	WasmSHA256  string          `json:"wasm_sha256"`
 	InputSchema json.RawMessage `json:"input_schema,omitempty"`
 	SecretRefs  []string        `json:"secret_refs,omitempty"`
-	Limits      ResourceLimits  `json:"limits"`
-	LoadedAt    time.Time       `json:"loaded_at"`
+	Limits      ResourceLimits      `json:"limits"`
+	Idempotency IdempotencyContract `json:"idempotency,omitempty"`
+	LoadedAt    time.Time           `json:"loaded_at"`
 }
 
 // SkillRegistry manages verification, inspection, and loading of WASM bundles.

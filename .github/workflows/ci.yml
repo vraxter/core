@@ -41,6 +41,11 @@ jobs:
       - name: Go vet
         run: go vet ./...
 
+      - name: Vulnerability Scan (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
       - name: Unit & Adversarial Tests (with -race)
         run: go test -race -cover -v ./...
 

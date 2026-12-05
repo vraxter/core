@@ -42,6 +42,8 @@ type PolicyRuleConfig struct {
 	RequireApprovalTTL time.Duration       `json:"require_approval_ttl,omitempty" yaml:"require_approval_ttl,omitempty"`
 	RateLimit          RateLimitConfig     `json:"rate_limit,omitempty" yaml:"rate_limit,omitempty"`
 	MaxConcurrency     int                 `json:"max_concurrency,omitempty" yaml:"max_concurrency,omitempty"`
+	FourEyes           *bool               `json:"four_eyes,omitempty" yaml:"four_eyes,omitempty"`
+	ForbidAutoRetry    bool                `json:"forbid_auto_retry,omitempty" yaml:"forbid_auto_retry,omitempty"`
 }
 
 // PolicyConfig governs the single PolicyGate. DefaultEffect must always be "deny".

@@ -36,6 +36,8 @@ type RuntimeConfig struct {
 	NetworkResolver        netshield.Resolver
 	ExplicitLocalEndpoints []netshield.Endpoint
 	AllowPrivateExplicit   bool
+	AOTCacheDir            string
+	AOTCacheMACKey         []byte
 }
 
 type loadedSkill struct {
@@ -51,6 +53,7 @@ type loadedSkill struct {
 // cancellation, QuotaFS, offline JSON Schema Draft-07, and netshield hostcalls.
 type Runtime struct {
 	cfg          RuntimeConfig
+	aotCache     *AuthenticatedAOTCache
 	compileCache wazero.CompilationCache
 	mu           sync.RWMutex
 	skills       map[string]*loadedSkill
@@ -61,9 +64,20 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	if strings.TrimSpace(cfg.WorkDir) == "" {
 		return nil, kernel.WrapError(kernel.ErrInvalidConfig, "NewRuntime", "sandbox work_dir is required")
 	}
+	var aot *AuthenticatedAOTCache
+	cc := wazero.NewCompilationCache()
+	if strings.TrimSpace(cfg.AOTCacheDir) != "" && len(cfg.AOTCacheMACKey) >= 16 {
+		opened, err := OpenAuthenticatedAOTCache(cfg.AOTCacheDir, cfg.AOTCacheMACKey)
+		if err != nil {
+			return nil, err
+		}
+		aot = opened
+		cc = opened.Cache()
+	}
 	return &Runtime{
 		cfg:          cfg,
-		compileCache: wazero.NewCompilationCache(),
+		aotCache:     aot,
+		compileCache: cc,
 		skills:       make(map[string]*loadedSkill),
 	}, nil
 }
@@ -250,58 +264,6 @@ func (r *Runtime) Invoke(ctx context.Context, tenantID, verticalID, name string,
 	}, nil
 }
 
-// UpdateVerifierConfig atomically updates runtime verifier policy (e.g.
-// AirgapMode, trusted corporate keys, and vertical resource ceilings) during
-// authorized hot-reload without restarting the kernel.
-func (r *Runtime) UpdateVerifierConfig(cfg VerifierConfig) {
-	r.mu.Lock()
-	r.cfg.Verifier = cfg
-	r.mu.Unlock()
-}
-
-// UpdateVerticalNetwork atomically updates the vertical-wide network policy
-// ceiling intersected against all skill manifests during authorized hot-reload.
-func (r *Runtime) UpdateVerticalNetwork(pol VerticalNetworkPolicy) {
-	r.mu.Lock()
-	r.cfg.VerticalNetwork = VerticalNetworkPolicy{
-		Enforced:       pol.Enforced,
-		DefaultMode:    pol.DefaultMode,
-		AllowedDomains: append([]string(nil), pol.AllowedDomains...),
-		AllowedCIDRs:   append([]string(nil), pol.AllowedCIDRs...),
-		AllowedPorts:   append([]uint16(nil), pol.AllowedPorts...),
-	}
-	r.mu.Unlock()
-}
-
-// UpdateNetworkEndpoints atomically updates pinned local endpoints allowed for
-// sandboxed skill hostcalls during authorized hot-reload.
-func (r *Runtime) UpdateNetworkEndpoints(endpoints []netshield.Endpoint, allowPrivate bool) {
-	r.mu.Lock()
-	r.cfg.ExplicitLocalEndpoints = append([]netshield.Endpoint(nil), endpoints...)
-	r.cfg.AllowPrivateExplicit = allowPrivate
-	r.mu.Unlock()
-}
-
-func (r *Runtime) verifierConfig() VerifierConfig {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.cfg.Verifier
-}
-
-func (r *Runtime) networkSnapshot() (bool, VerticalNetworkPolicy, []netshield.Endpoint, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	vp := VerticalNetworkPolicy{
-		Enforced:       r.cfg.VerticalNetwork.Enforced,
-		DefaultMode:    r.cfg.VerticalNetwork.DefaultMode,
-		AllowedDomains: append([]string(nil), r.cfg.VerticalNetwork.AllowedDomains...),
-		AllowedCIDRs:   append([]string(nil), r.cfg.VerticalNetwork.AllowedCIDRs...),
-		AllowedPorts:   append([]uint16(nil), r.cfg.VerticalNetwork.AllowedPorts...),
-	}
-	eps := append([]netshield.Endpoint(nil), r.cfg.ExplicitLocalEndpoints...)
-	return r.cfg.Verifier.AirgapMode, vp, eps, r.cfg.AllowPrivateExplicit
-}
-
 func (r *Runtime) prepareSkill(ctx context.Context, bundle kernel.SkillBundle) (*loadedSkill, error) {
 	manifest, err := VerifyBundle(bundle, r.verifierConfig())
 	if err != nil {
@@ -321,7 +283,7 @@ func (r *Runtime) prepareSkill(ctx context.Context, bundle kernel.SkillBundle) (
 
 	// Pre-validate original uninstrumented WASM module in wazero before fuel
 	// injection so out-of-range global indices targeting future $fuel fail upfront.
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(manifest.Limits.MaxMemoryPages))
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithMemoryLimitPages(manifest.Limits.MaxMemoryPages).WithCompilationCache(r.compileCache))
 	defer func() { _ = rt.Close(context.Background()) }()
 	if _, err := rt.CompileModule(ctx, bundle.WasmBytes); err != nil {
 		return nil, kernel.WrapError(kernel.ErrInvalidInput, "prepareSkill", "pre-instrumentation wazero validation failed: "+err.Error())
@@ -337,6 +299,9 @@ func (r *Runtime) prepareSkill(ctx context.Context, bundle kernel.SkillBundle) (
 	defer func() { _ = cachedRT.Close(context.Background()) }()
 	if _, err := cachedRT.CompileModule(ctx, instrumented); err != nil {
 		return nil, kernel.WrapError(kernel.ErrInvalidInput, "prepareSkill", "wazero compile failed: "+err.Error())
+	}
+	if r.aotCache != nil {
+		_ = r.aotCache.Seal()
 	}
 
 	return &loadedSkill{

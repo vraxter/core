@@ -35,6 +35,9 @@ func (k *Kernel) UpdateConfig(ctx context.Context, principal kernel.Principal, n
 	if reloadErr := validateHotReloadableDiff(prev, nextCfg); reloadErr != nil {
 		return k.auditRejectedConfigChange(ctx, prev, principal, "non-hot-reloadable UpdateConfig rejected: "+reloadErr.Error(), reloadErr)
 	}
+	if floorErr := config.ValidateProfileFloor(k.profileFloor, nextCfg); floorErr != nil {
+		return k.auditRejectedConfigChange(ctx, prev, principal, "UpdateConfig rejected by service profile floor: "+floorErr.Error(), floorErr)
+	}
 
 	nextCorpKeys, err := resolveSkillKeys(nextCfg.Security.TrustedSkillPubKeys, k.corporateSkillKeys)
 	if err != nil {
@@ -54,19 +57,29 @@ func (k *Kernel) UpdateConfig(ctx context.Context, principal kernel.Principal, n
 	}
 
 	// FAIL-CLOSED AUDIT-BEFORE-ACT GATE: forensic entry MUST commit before applying config!
+	nextHashes, _ := config.ComputeHashes(nextCfg, nil)
 	auditPayload, _ := json.Marshal(map[string]any{
-		"prev_airgap_mode": prev.Security.AirgapMode,
-		"next_airgap_mode": nextCfg.Security.AirgapMode,
-		"is_downgrade":     dec.IsAirgapDowngrade,
+		"prev_airgap_mode":         prev.Security.AirgapMode,
+		"next_airgap_mode":         nextCfg.Security.AirgapMode,
+		"is_downgrade":             dec.IsAirgapDowngrade,
+		"is_governance_downgrade":  dec.IsGovernanceDowngrade,
+		"downgrade_reasons":        dec.DowngradeReasons,
+		"next_config_hash":         nextHashes.ConfigHash,
+		"next_policy_hash":         nextHashes.PolicyHash,
+		"next_execution_ctx_hash":  nextHashes.ExecutionContextHash,
 	})
 	if _, auditErr := k.ledger.Append(ctx, kernel.AuditEntryInput{
-		TenantID:      prev.TenantID,
-		VerticalID:    prev.VerticalID,
-		PrincipalID:   principal.ID,
-		PrincipalRole: principal.Role,
-		Kind:          dec.RequireAuditKind,
-		Summary:       dec.Reason,
-		Payload:       auditPayload,
+		TenantID:             prev.TenantID,
+		VerticalID:           prev.VerticalID,
+		PrincipalID:          principal.ID,
+		PrincipalRole:        principal.Role,
+		Kind:                 dec.RequireAuditKind,
+		ConfigHash:           nextHashes.ConfigHash,
+		PolicyHash:           nextHashes.PolicyHash,
+		ExecutionContextHash: nextHashes.ExecutionContextHash,
+		KernelVersion:        k.kernelVersion,
+		Summary:              dec.Reason,
+		Payload:              auditPayload,
 	}); auditErr != nil {
 		return kernel.WrapError(kernel.ErrAuditFailure, "Kernel.UpdateConfig", auditErr.Error())
 	}

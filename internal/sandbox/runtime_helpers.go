@@ -264,6 +264,7 @@ func toSkillInfo(sk *loadedSkill) kernel.SkillInfo {
 		InputSchema: append([]byte(nil), sk.manifest.InputSchema...),
 		SecretRefs:  refs,
 		Limits:      sk.manifest.Limits,
+		Idempotency: sk.manifest.Idempotency,
 		LoadedAt:    sk.loadedAt,
 	}
 }

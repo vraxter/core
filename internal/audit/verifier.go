@@ -15,44 +15,64 @@ import (
 const GenesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
 
 type hashableAuditEntry struct {
-	Seq           uint64                `json:"seq"`
-	ID            string                `json:"id"`
-	TimestampNS   int64                 `json:"timestamp_ns"`
-	PrevHash      string                `json:"prev_hash"`
-	TenantID      string                `json:"tenant_id"`
-	VerticalID    string                `json:"vertical_id"`
-	PrincipalID   string                `json:"principal_id"`
-	PrincipalRole kernel.Role           `json:"principal_role"`
-	Kind          kernel.AuditEventKind `json:"kind"`
-	DecisionID    string                `json:"decision_id"`
-	ApprovalID    string                `json:"approval_id"`
-	ActionHash    string                `json:"action_hash"`
-	ParentEventID string                `json:"parent_event_id,omitempty"`
-	CorrelationID string                `json:"correlation_id,omitempty"`
-	Summary       string                `json:"summary"`
-	Payload       json.RawMessage       `json:"payload,omitempty"`
+	Seq                  uint64                `json:"seq"`
+	ID                   string                `json:"id"`
+	TimestampNS          int64                 `json:"timestamp_ns"`
+	PrevHash             string                `json:"prev_hash"`
+	TenantID             string                `json:"tenant_id"`
+	VerticalID           string                `json:"vertical_id"`
+	PrincipalID          string                `json:"principal_id"`
+	PrincipalRole        kernel.Role           `json:"principal_role"`
+	Kind                 kernel.AuditEventKind `json:"kind"`
+	DecisionID           string                `json:"decision_id"`
+	ApprovalID           string                `json:"approval_id"`
+	ActionHash           string                `json:"action_hash"`
+	ParentEventID        string                `json:"parent_event_id,omitempty"`
+	CorrelationID        string                `json:"correlation_id,omitempty"`
+	ConfigHash           string                `json:"config_hash,omitempty"`
+	PolicyHash           string                `json:"policy_hash,omitempty"`
+	ExecutionContextHash string                `json:"execution_context_hash,omitempty"`
+	KernelVersion        string                `json:"kernel_version,omitempty"`
+	ObjectiveID          string                `json:"objective_id,omitempty"`
+	PlanHash             string                `json:"plan_hash,omitempty"`
+	RequestedBy          string                `json:"requested_by,omitempty"`
+	ApprovedBy           string                `json:"approved_by,omitempty"`
+	SkillVersion         string                `json:"skill_version,omitempty"`
+	WASMSHA256           string                `json:"wasm_sha256,omitempty"`
+	Summary              string                `json:"summary"`
+	Payload              json.RawMessage       `json:"payload,omitempty"`
 }
 
 // ComputeEntryHash computes the deterministic RFC 8785 (JCS) SHA-256 hash over
 // all forensic fields of an AuditEntry, binding prev_hash + payload + metadata.
 func ComputeEntryHash(e kernel.AuditEntry) (string, error) {
 	payload := hashableAuditEntry{
-		Seq:           e.Seq,
-		ID:            e.ID,
-		TimestampNS:   e.Timestamp.UTC().UnixNano(),
-		PrevHash:      e.PrevHash,
-		TenantID:      e.TenantID,
-		VerticalID:    e.VerticalID,
-		PrincipalID:   e.PrincipalID,
-		PrincipalRole: e.PrincipalRole,
-		Kind:          e.Kind,
-		DecisionID:    e.DecisionID,
-		ApprovalID:    e.ApprovalID,
-		ActionHash:    e.ActionHash,
-		ParentEventID: e.ParentEventID,
-		CorrelationID: e.CorrelationID,
-		Summary:       e.Summary,
-		Payload:       e.Payload,
+		Seq:                  e.Seq,
+		ID:                   e.ID,
+		TimestampNS:          e.Timestamp.UTC().UnixNano(),
+		PrevHash:             e.PrevHash,
+		TenantID:             e.TenantID,
+		VerticalID:           e.VerticalID,
+		PrincipalID:          e.PrincipalID,
+		PrincipalRole:        e.PrincipalRole,
+		Kind:                 e.Kind,
+		DecisionID:           e.DecisionID,
+		ApprovalID:           e.ApprovalID,
+		ActionHash:           e.ActionHash,
+		ParentEventID:        e.ParentEventID,
+		CorrelationID:        e.CorrelationID,
+		ConfigHash:           e.ConfigHash,
+		PolicyHash:           e.PolicyHash,
+		ExecutionContextHash: e.ExecutionContextHash,
+		KernelVersion:        e.KernelVersion,
+		ObjectiveID:          e.ObjectiveID,
+		PlanHash:             e.PlanHash,
+		RequestedBy:          e.RequestedBy,
+		ApprovedBy:           e.ApprovedBy,
+		SkillVersion:         e.SkillVersion,
+		WASMSHA256:           e.WASMSHA256,
+		Summary:              e.Summary,
+		Payload:              e.Payload,
 	}
 	return crypto.CanonicalHashValue(payload)
 }

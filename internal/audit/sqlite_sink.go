@@ -31,8 +31,11 @@ func (s *SQLiteSink) InsertTx(ctx context.Context, tx *sql.Tx, entry kernel.Audi
 INSERT INTO audit_entries (
 	seq, id, timestamp_ns, prev_hash, entry_hash, signature,
 	tenant_id, vertical_id, principal_id, principal_role,
-	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id, summary, payload_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id,
+	config_hash, policy_hash, execution_context_hash, kernel_version,
+	objective_id, plan_hash, requested_by, approved_by, skill_version, wasm_sha256,
+	summary, payload_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	_, err := tx.ExecContext(
 		ctx, q,
 		entry.Seq,
@@ -51,6 +54,16 @@ INSERT INTO audit_entries (
 		entry.ActionHash,
 		entry.ParentEventID,
 		entry.CorrelationID,
+		entry.ConfigHash,
+		entry.PolicyHash,
+		entry.ExecutionContextHash,
+		entry.KernelVersion,
+		entry.ObjectiveID,
+		entry.PlanHash,
+		entry.RequestedBy,
+		entry.ApprovedBy,
+		entry.SkillVersion,
+		entry.WASMSHA256,
 		entry.Summary,
 		string(entry.Payload),
 	)
@@ -97,7 +110,10 @@ func (s *SQLiteSink) Query(ctx context.Context, filter kernel.AuditFilter) ([]ke
 	var qb strings.Builder
 	qb.WriteString(`SELECT seq, id, timestamp_ns, prev_hash, entry_hash, signature,
 	tenant_id, vertical_id, principal_id, principal_role,
-	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id, summary, payload_json
+	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id,
+	config_hash, policy_hash, execution_context_hash, kernel_version,
+	objective_id, plan_hash, requested_by, approved_by, skill_version, wasm_sha256,
+	summary, payload_json
 FROM audit_entries`)
 	if len(clauses) > 0 {
 		qb.WriteString(" WHERE ")
@@ -122,7 +138,10 @@ func (s *SQLiteSink) ReadAll(ctx context.Context) ([]kernel.AuditEntry, error) {
 func ReadAllFromSQL(ctx context.Context, sqlDB *sql.DB) ([]kernel.AuditEntry, error) {
 	const q = `SELECT seq, id, timestamp_ns, prev_hash, entry_hash, signature,
 	tenant_id, vertical_id, principal_id, principal_role,
-	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id, summary, payload_json
+	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id,
+	config_hash, policy_hash, execution_context_hash, kernel_version,
+	objective_id, plan_hash, requested_by, approved_by, skill_version, wasm_sha256,
+	summary, payload_json
 FROM audit_entries
 ORDER BY seq ASC`
 	return queryEntriesFromSQL(ctx, sqlDB, q)
@@ -147,7 +166,10 @@ func queryEntriesFromSQL(ctx context.Context, sqlDB *sql.DB, q string, args ...a
 		err := rows.Scan(
 			&e.Seq, &e.ID, &tsNano, &e.PrevHash, &e.EntryHash, &e.Signature,
 			&e.TenantID, &e.VerticalID, &e.PrincipalID, &roleStr,
-			&kindStr, &e.DecisionID, &e.ApprovalID, &e.ActionHash, &e.ParentEventID, &e.CorrelationID, &e.Summary, &payloadText,
+			&kindStr, &e.DecisionID, &e.ApprovalID, &e.ActionHash, &e.ParentEventID, &e.CorrelationID,
+			&e.ConfigHash, &e.PolicyHash, &e.ExecutionContextHash, &e.KernelVersion,
+			&e.ObjectiveID, &e.PlanHash, &e.RequestedBy, &e.ApprovedBy, &e.SkillVersion, &e.WASMSHA256,
+			&e.Summary, &payloadText,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan audit entry: %w", err)

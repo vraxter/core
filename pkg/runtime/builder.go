@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/vraxter/core/internal/crypto"
@@ -79,6 +80,14 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		return nil, err
 	}
 	pinnedEps := buildPinnedSandboxEndpoints(cfg.Security.Network.PinnedLocal)
+	var aotMACKey []byte
+	if strings.TrimSpace(b.opts.aotCacheDir) != "" {
+		aotMACKey, err = pers.keyRing.AOTCacheMACKey()
+		if err != nil {
+			rollback()
+			return nil, err
+		}
+	}
 	wasmRuntime, err := sandbox.NewRuntime(sandbox.RuntimeConfig{
 		WorkDir: cfg.Security.Crypto.SandboxWorkDir,
 		Verifier: sandbox.VerifierConfig{
@@ -92,7 +101,10 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		ExplicitLocalEndpoints: pinnedEps,
 		AllowPrivateExplicit:   len(pinnedEps) > 0,
 		SecretBroker:           broker,
+		AOTCacheDir:            b.opts.aotCacheDir,
+		AOTCacheMACKey:         aotMACKey,
 	})
+	crypto.Zeroize(aotMACKey)
 	if err != nil {
 		rollback()
 		return nil, err
@@ -138,7 +150,8 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 			}
 			return info.TrustTier, true
 		},
-		Clock: clock,
+		SkillDigestLookup: makeSkillDigestLookup(wasmRuntime),
+		Clock:             clock,
 	})
 	if err := gate.RegisterVertical(cfg); err != nil {
 		rollback()
@@ -164,9 +177,15 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		rollback()
 		return nil, err
 	}
+	kernelVer := strings.TrimSpace(b.opts.kernelVersion)
+	if kernelVer == "" {
+		kernelVer = DefaultKernelVersion
+	}
 	pipeline, err := ooda.NewExecutionPipeline(ooda.PipelineConfig{
 		PolicyGate:         gate,
 		AuditLedger:        pers.ledger,
+		Operations:         pers.operationStore,
+		Provenance:         makeProvenanceProvider(gate, wasmRuntime, kernelVer),
 		WASMExecutor:       wasmExec,
 		Actuators:          b.opts.actuators,
 		TelemetrySinks:     b.opts.telemetrySinks,
@@ -231,11 +250,22 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		return nil, err
 	}
 
+	recReport, err := runStartupRecovery(ctx, cfg, pers.operationStore, pers.ledger, kernelVer, clock().UTC())
+	if err != nil {
+		rollback()
+		return nil, err
+	}
+	if err := emitDaemonStartedAudit(ctx, cfg, pers.ledger, kernelVer, b.opts.profileFloor, wasmRuntime.AOTCacheTampered()); err != nil {
+		rollback()
+		return nil, err
+	}
+
 	k := &Kernel{
 		cfg:                  cfg,
 		db:                   pers.db,
 		keyRing:              pers.keyRing,
 		secretStore:          pers.secretStore,
+		operationStore:       pers.operationStore,
 		sessionStore:         pers.sessionStore,
 		planStore:            pers.planStore,
 		topologyStore:        pers.topologyStore,
@@ -248,6 +278,9 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		decider:              guardedDecider,
 		customDecider:        b.opts.customDecider,
 		clock:                clock,
+		profileFloor:         b.opts.profileFloor,
+		kernelVersion:        kernelVer,
+		recoveryReport:       recReport,
 		corporateSkillKeys:   append([]ed25519.PublicKey(nil), b.opts.corporateSkillKeys...),
 		ephemeralSkillKeys:   append([]ed25519.PublicKey(nil), b.opts.ephemeralSkillKeys...),
 		allowEphemeralSkills: b.opts.allowEphemeralSkills,
@@ -263,19 +296,22 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		deciderIfc = guardedDecider
 	}
 	converseEng, err := ooda.NewConverseEngine(ooda.ConverseConfig{
-		Router:      router,
-		Pipeline:    pipeline,
-		Sessions:    pers.sessionStore,
-		Plans:       pers.planStore,
-		Playbooks:   pers.playbookStore,
-		Artifacts:   artifactWriter,
-		Audit:       pers.ledger,
-		Decider:     deciderIfc,
-		MaxTokens:   cfg.Cognitive.MaxTokensPerCycle,
-		Catalog:     k.buildCognitiveCatalog,
-		PredictHITL: gate.PredictRequiresHITL,
-		GetApproval: k.GetApproval,
-		HashPlan:    storage.ComputePlanHash,
+		Router:        router,
+		Pipeline:      pipeline,
+		Sessions:      pers.sessionStore,
+		Plans:         pers.planStore,
+		Playbooks:     pers.playbookStore,
+		Artifacts:     artifactWriter,
+		Audit:         pers.ledger,
+		Decider:       deciderIfc,
+		MaxTokens:     cfg.Cognitive.MaxTokensPerCycle,
+		Catalog:       k.buildCognitiveCatalog,
+		PredictHITL:   gate.PredictRequiresHITL,
+		GetApproval:   k.GetApproval,
+		HashPlan:      storage.ComputePlanHash,
+		ContextHashes: gate.ComputeContextHashes,
+		FourEyes:      func(t, v string) bool { return gate.EffectiveFourEyes(t, v, "") },
+		KernelVersion: kernelVer,
 		TokensUsed: func(tenantID, verticalID string) int {
 			k.cfgMu.RLock()
 			dec := k.decider

@@ -49,7 +49,10 @@ type compiledPolicyRule struct {
 }
 
 type policyRuleSet struct {
-	rules []compiledPolicyRule
+	rules      []compiledPolicyRule
+	cfg        config.VerticalConfig
+	policyHash string
+	configHash string
 }
 
 func newPolicyCELEnv() (*cel.Env, error) {

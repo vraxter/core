@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.0] - 2026-12-05
+
+**Phase P0 — Reliable Kernel (Hito 1)**: crash-safe 4-state operation lifecycle, governance profiles with double-lock floor and 3-hash provenance, consistent quiesced backup/restore with external monotonic generation and active approval/plan invalidation, authenticated Wazero AOT compilation cache, fuzzing suite, and signed supply-chain releases.
+
+### Added
+
+- **4-State Operation Lifecycle & Crash Recovery (`pkg/kernel/operation.go`, `internal/storage/operation_store.go`, `pkg/runtime/recovery.go`):**
+  - Distinct state machines for `AuthorizationState`, `ExecutionState`, `ExternalEffectState`, and `ReconciliationState`, plus explicit `IdempotencyContract` (`mutating`, `idempotent`, `retry_safe`, `requires_reconciliation`) on skill manifests with conservative policy overrides.
+  - Boot-time recovery marks interrupted operations as `crashed` + `external_effect=unknown` + `reconciliation=pending` (never auto-retried), cleans orphaned sandbox temp directories, and records `AUDIT_RECOVERY_DETECTED` and `AUDIT_DAEMON_STARTED`.
+- **Governance Profiles, Protected Four-Eyes & 3-Hash Provenance (`pkg/config/governance.go`, `pkg/config/hashes.go`, `internal/policy/`):**
+  - Explicit `OperationalProfile` (`dev`, `single_operator`, `production`) with out-of-YAML service floor (`WithServiceProfileFloor`) and conservative effective-governance downgrade detection (`AUDIT_GOVERNANCE_DOWNGRADE` persisted *Audit-Before-Act*).
+  - Three canonical JCS hashes: `config_hash` (provenance), `policy_hash` (authorization context), and `execution_context_hash` (material execution parameters + `(target, skill_version, wasm_sha256)`). Approvals and PlanGate tokens bind to `(plan_hash, policy_hash, execution_context_hash, nonce, requester, approver)` so operational tweaks like `cognitive.request_timeout` do not needlessly invalidate approvals.
+  - Reflective CI guardrail `TestVerticalConfigAllFieldsClassified` ensuring every `VerticalConfig` field is explicitly classified.
+- **Consistent Backup/Restore, External Generation & O(1) Health (`pkg/runtime/backup.go`, `pkg/runtime/backup_restore.go`, `internal/audit/ledger_ops.go`):**
+  - Quiesced `CreateConsistentBackup` (`ledger.Quiesce` + `VACUUM INTO` + exact JSONL cut + `VerifyOffline` dual-sink check + Ed25519-signed `backup_manifest.json`).
+  - `RestoreConsistentBackup` advances external `node_generation.state` to `max(host_gen, backup_gen) + 1`, actively invalidates all pending HITL approvals and plans, and appends `AUDIT_BACKUP_RESTORED`.
+  - O(1) `Health()` check via `ledger.HeadStatus()`.
+- **Authenticated Wazero AOT Compilation Cache (`internal/sandbox/aot_cache.go`, `internal/crypto/hkdf.go`):**
+  - HKDF-derived `DomainAOTCacheMAC` HMAC-SHA256 integrity manifest over environment fingerprint and every cached native artifact; fail-closed wipe and clean recompile on any 1-byte tamper or toolchain change.
+- **Supply-Chain & Fuzzing (`FuzzDecodeYAMLStrict`, `FuzzCanonicalJCS`, `FuzzFuelRewrite`, `FuzzWASMCheck`, `FuzzNetShieldTarget`):**
+  - `govulncheck` in CI, CycloneDX 1.5 JSON SBOM, mandatory offline Ed25519 `SHA256SUMS.txt.sig` + complementary Cosign/Sigstore bundle in Release workflow.
+
+---
+
 ## [1.1.1] - 2026-12-02
 
 Real-world Ollama / vLLM local inference hardening verified end-to-end against `qwen2.5:3b` in `AIRGAP: STRICT` mode.

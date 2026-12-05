@@ -20,14 +20,20 @@ const defaultEphemeralApprovalTTL = 10 * time.Minute
 // introducing a package dependency from internal/policy to internal/sandbox.
 type TrustTierLookup func(tenantID, verticalID, skillName string) (kernel.TrustTier, bool)
 
+// SkillDigestLookup resolves the exact loaded skill version and WASM SHA-256
+// for execution_context_hash binding.
+type SkillDigestLookup func(tenantID, verticalID, skillName string) (config.SkillBindingDigest, bool)
+
 // ConfigChangeDecision describes the authorization outcome and mandatory
 // fail-closed audit event kind required before applying a runtime config change.
 type ConfigChangeDecision struct {
-	Allowed             bool
-	RequireAuditKind    kernel.AuditEventKind
-	IsAirgapDowngrade   bool
+	Allowed              bool
+	RequireAuditKind     kernel.AuditEventKind
+	IsAirgapDowngrade    bool
+	IsGovernanceDowngrade bool
+	DowngradeReasons     []string
 	RequireFailClosedLog bool
-	Reason              string
+	Reason               string
 }
 
 // GateConfig configures the single PolicyGate instance.
@@ -35,6 +41,7 @@ type GateConfig struct {
 	HITL                *HITLManager
 	Limiter             *Limiter
 	TrustTierLookup     TrustTierLookup
+	SkillDigestLookup   SkillDigestLookup
 	DefaultEphemeralTTL time.Duration
 	Clock               func() time.Time
 }
@@ -46,6 +53,7 @@ type Gate struct {
 	hitl                *HITLManager
 	limiter             *Limiter
 	trustLookup         TrustTierLookup
+	skillDigestLookup   SkillDigestLookup
 	defaultEphemeralTTL time.Duration
 	clock               func() time.Time
 
@@ -71,6 +79,7 @@ func NewGate(cfg GateConfig) *Gate {
 		hitl:                cfg.HITL,
 		limiter:             limiter,
 		trustLookup:         cfg.TrustTierLookup,
+		skillDigestLookup:   cfg.SkillDigestLookup,
 		defaultEphemeralTTL: ephTTL,
 		clock:               clock,
 		verticals:           make(map[string]*policyRuleSet),
@@ -91,6 +100,9 @@ func (g *Gate) RegisterVertical(cfg config.VerticalConfig) error {
 	if err != nil {
 		return err
 	}
+	ruleSet.cfg = cfg
+	ruleSet.policyHash, _ = config.ComputePolicyHash(cfg)
+	ruleSet.configHash, _ = config.ComputeConfigHash(cfg)
 	key := verticalScopeKey(cfg.TenantID, cfg.VerticalID)
 	g.mu.Lock()
 	g.verticals[key] = ruleSet
@@ -190,7 +202,8 @@ func (g *Gate) Evaluate(
 			return denyDecision(proposal, principal, computedHash, matched.ID, "HITL manager unavailable (fail-closed)", now),
 				kernel.WrapError(kernel.ErrDenied, "PolicyGate.Evaluate", "HITL approval required but HITLManager is not configured")
 		}
-		ticket, err := g.hitl.CreateTicketWithRule(ctx, decisionID, matched.ID, principal.ID, reason, proposal, computedHash, ttl)
+		hashes := g.computeProposalHashes(ruleSet, proposal)
+		ticket, err := g.hitl.CreateTicketWithContext(ctx, decisionID, matched.ID, principal.ID, reason, proposal, computedHash, hashes, ttl)
 		if err != nil {
 			return denyDecision(proposal, principal, computedHash, matched.ID, "HITL ticket persistence failed", now), err
 		}
@@ -275,22 +288,7 @@ func (g *Gate) AuthorizeConfigChange(principal kernel.Principal, prev, next conf
 		return ConfigChangeDecision{}, err
 	}
 
-	isDowngrade := prev.Security.AirgapMode && !next.Security.AirgapMode
-	if isDowngrade {
-		return ConfigChangeDecision{
-			Allowed:              true,
-			RequireAuditKind:     kernel.AuditAirgapDowngrade,
-			IsAirgapDowngrade:    true,
-			RequireFailClosedLog: true,
-			Reason:               "security_admin authorized AirgapMode downgrade (fail-closed audit mandatory)",
-		}, nil
-	}
-	return ConfigChangeDecision{
-		Allowed:              true,
-		RequireAuditKind:     kernel.AuditConfigChanged,
-		RequireFailClosedLog: true,
-		Reason:               "security_admin authorized runtime configuration update",
-	}, nil
+	return evaluateConfigChangeDecision(prev, next), nil
 }
 
 // AcquireConcurrency reserves an in-flight execution slot on the Gate's Limiter.

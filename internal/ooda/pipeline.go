@@ -22,6 +22,8 @@ type EvalContextAttacher func(ctx context.Context, ev *kernel.Event, snap *kerne
 type PipelineConfig struct {
 	PolicyGate         kernel.PolicyGate
 	AuditLedger        kernel.AuditLedger
+	Operations         kernel.OperationStore
+	Provenance         ProvenanceProvider
 	WASMExecutor       kernel.ActionExecutor
 	Actuators          []kernel.Actuator
 	TelemetrySinks     []kernel.TelemetrySink
@@ -38,6 +40,8 @@ type PipelineConfig struct {
 type ExecutionPipeline struct {
 	gate          kernel.PolicyGate
 	audit         kernel.AuditLedger
+	operations    kernel.OperationStore
+	provenance    ProvenanceProvider
 	wasmExecutor  kernel.ActionExecutor
 	hashAction    ActionHasher
 	attachEvalCtx EvalContextAttacher
@@ -80,6 +84,8 @@ func NewExecutionPipeline(cfg PipelineConfig) (*ExecutionPipeline, error) {
 	return &ExecutionPipeline{
 		gate:          cfg.PolicyGate,
 		audit:         cfg.AuditLedger,
+		operations:    cfg.Operations,
+		provenance:    cfg.Provenance,
 		wasmExecutor:  cfg.WASMExecutor,
 		hashAction:    cfg.HashAction,
 		attachEvalCtx: cfg.AttachEvalContext,
@@ -88,27 +94,6 @@ func NewExecutionPipeline(cfg PipelineConfig) (*ExecutionPipeline, error) {
 		actuators:     actMap,
 		sinks:         sinks,
 	}, nil
-}
-
-// RegisterActuator registers a native host actuator governed by PolicyGate and AuditLedger.
-func (p *ExecutionPipeline) RegisterActuator(a kernel.Actuator) error {
-	if a == nil || strings.TrimSpace(a.Name()) == "" {
-		return kernel.WrapError(kernel.ErrInvalidInput, "ExecutionPipeline.RegisterActuator", "actuator name is required")
-	}
-	p.mu.Lock()
-	p.actuators[strings.TrimSpace(a.Name())] = a
-	p.mu.Unlock()
-	return nil
-}
-
-// AddTelemetrySink appends a telemetry consumer safely.
-func (p *ExecutionPipeline) AddTelemetrySink(s kernel.TelemetrySink) {
-	if s == nil {
-		return
-	}
-	p.mu.Lock()
-	p.sinks = append(p.sinks, s)
-	p.mu.Unlock()
 }
 
 // ExecuteProposal evaluates proposal through PolicyGate and enforces fail-closed
@@ -267,8 +252,9 @@ func (p *ExecutionPipeline) executeAuthorized(
 		defer release()
 	}
 
+	prov := p.resolveProvenance(decision, proposal)
 	// FAIL-CLOSED GATE: AUDIT_ACTION_INTENT MUST persist BEFORE any execution.
-	if _, err := p.audit.Append(ctx, kernel.AuditEntryInput{
+	if _, err := p.audit.Append(ctx, p.enrichAuditEntry(kernel.AuditEntryInput{
 		TenantID:      proposal.TenantID,
 		VerticalID:    proposal.VerticalID,
 		PrincipalID:   principal.ID,
@@ -281,7 +267,7 @@ func (p *ExecutionPipeline) executeAuthorized(
 		CorrelationID: proposal.CorrelationID,
 		Summary:       fmt.Sprintf("intent authorized: %s/%s (%s)", proposal.ActionKind, proposal.Target, proposal.Origin),
 		Payload:       proposal.Parameters,
-	}); err != nil {
+	}, prov, decision, principal)); err != nil {
 		return kernel.ActionResult{
 			ProposalID:   proposal.ProposalID,
 			DecisionID:   decision.DecisionID,
@@ -292,7 +278,13 @@ func (p *ExecutionPipeline) executeAuthorized(
 		}, kernel.WrapError(kernel.ErrAuditFailure, "ExecutionPipeline.executeAuthorized", err.Error())
 	}
 
+	opRec, opErr := p.beginOperation(ctx, principal, decision, proposal, prov)
+	if opErr != nil {
+		return kernel.ActionResult{ProposalID: proposal.ProposalID, DecisionID: decision.DecisionID, Status: kernel.ActionStatusAborted, CompletedAt: time.Now().UTC()}, opErr
+	}
+	_ = p.markOperationRunning(ctx, opRec)
 	res, execErr := p.dispatch(ctx, decision, proposal)
+	p.finishOperation(ctx, opRec, execErr)
 	res.ProposalID = proposal.ProposalID
 	res.DecisionID = decision.DecisionID
 	res.ApprovalID = decision.ApprovalID
@@ -311,7 +303,7 @@ func (p *ExecutionPipeline) executeAuthorized(
 		res.Status = kernel.ActionStatusSucceeded
 	}
 
-	if _, auditErr := p.audit.Append(ctx, kernel.AuditEntryInput{
+	if _, auditErr := p.audit.Append(ctx, p.enrichAuditEntry(kernel.AuditEntryInput{
 		TenantID:      proposal.TenantID,
 		VerticalID:    proposal.VerticalID,
 		PrincipalID:   principal.ID,
@@ -324,7 +316,7 @@ func (p *ExecutionPipeline) executeAuthorized(
 		CorrelationID: proposal.CorrelationID,
 		Summary:       outcomeSummary,
 		Payload:       mustMarshalJSON(map[string]any{"status": res.Status, "usage": res.Usage, "output": res.Output}),
-	}); auditErr != nil {
+	}, prov, decision, principal)); auditErr != nil {
 		return res, kernel.WrapError(kernel.ErrAuditFailure, "ExecutionPipeline.executeAuthorized", auditErr.Error())
 	}
 

@@ -309,15 +309,27 @@ transport:
 	if err != nil {
 		t.Fatalf("QueryAudit over UDS: %v", err)
 	}
-	if len(auditResp.GetEntries()) != 8 { // 4 INTENT + 4 OUTCOME
-		t.Fatalf("expected 8 audit entries for 4 parallel branches, got %d", len(auditResp.GetEntries()))
+	var actionEntries []*vraxterv1.AuditEntry
+	var daemonStarted int
+	for _, e := range auditResp.GetEntries() {
+		if e.GetKind() == "daemon_started" {
+			daemonStarted++
+			continue
+		}
+		actionEntries = append(actionEntries, e)
 	}
-	firstParent := auditResp.GetEntries()[0].GetParentEventId()
-	firstCorr := auditResp.GetEntries()[0].GetCorrelationId()
+	if daemonStarted != 1 {
+		t.Fatalf("expected 1 daemon_started entry, got %d", daemonStarted)
+	}
+	if len(actionEntries) != 8 { // 4 INTENT + 4 OUTCOME
+		t.Fatalf("expected 8 action audit entries for 4 parallel branches, got %d", len(actionEntries))
+	}
+	firstParent := actionEntries[0].GetParentEventId()
+	firstCorr := actionEntries[0].GetCorrelationId()
 	if firstParent == "" || firstCorr == "" {
 		t.Fatalf("missing execution-tree lineage on audit entry: parent=%q corr=%q", firstParent, firstCorr)
 	}
-	for _, e := range auditResp.GetEntries() {
+	for _, e := range actionEntries {
 		if e.GetParentEventId() != firstParent || e.GetCorrelationId() != firstCorr {
 			t.Fatalf("inconsistent lineage across parallel branches: seq=%d parent=%q corr=%q", e.GetSeq(), e.GetParentEventId(), e.GetCorrelationId())
 		}
@@ -332,7 +344,7 @@ transport:
 	stopDaemon()
 
 	offlineRep, err := runtime.VerifyAuditOffline(ctx, filepath.Join(storageDir, "state.db"), filepath.Join(storageDir, "audit.jsonl"), 5, auditPub)
-	if err != nil || !offlineRep.Valid || !offlineRep.DualSinkConsistent || offlineRep.EntriesChecked != 8 {
+	if err != nil || !offlineRep.Valid || !offlineRep.DualSinkConsistent || offlineRep.EntriesChecked != 9 {
 		t.Fatalf("VerifyAuditOffline after daemon stop failed: report=%+v err=%v", offlineRep, err)
 	}
 }

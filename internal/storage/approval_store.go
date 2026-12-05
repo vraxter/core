@@ -34,8 +34,11 @@ func NewApprovalStore(db *DB, cipher *FieldCipher) (*ApprovalStore, error) {
 }
 
 type encryptedApprovalProposal struct {
-	Proposal kernel.ActionProposal `json:"proposal"`
-	RuleID   string                `json:"rule_id,omitempty"`
+	Proposal             kernel.ActionProposal `json:"proposal"`
+	RuleID               string                `json:"rule_id,omitempty"`
+	PolicyHash           string                `json:"policy_hash,omitempty"`
+	ExecutionContextHash string                `json:"execution_context_hash,omitempty"`
+	ConfigHash           string                `json:"config_hash,omitempty"`
 }
 
 // Create stores a new pending HITL ticket encrypted per-column.
@@ -45,8 +48,11 @@ func (s *ApprovalStore) Create(ctx context.Context, ticket kernel.ApprovalTicket
 		return err
 	}
 	proposalJSON, err := json.Marshal(encryptedApprovalProposal{
-		Proposal: ticket.Proposal,
-		RuleID:   strings.TrimSpace(ticket.RuleID),
+		Proposal:             ticket.Proposal,
+		RuleID:               strings.TrimSpace(ticket.RuleID),
+		PolicyHash:           strings.TrimSpace(ticket.PolicyHash),
+		ExecutionContextHash: strings.TrimSpace(ticket.ExecutionContextHash),
+		ConfigHash:           strings.TrimSpace(ticket.ConfigHash),
 	})
 	if err != nil {
 		return fmt.Errorf("marshal proposal: %w", err)
@@ -256,6 +262,9 @@ func (s *ApprovalStore) scanTicket(row rowScanner) (kernel.ApprovalTicket, error
 	if err := json.Unmarshal(proposalPlain, &env); err == nil && env.Proposal.ProposalID != "" {
 		t.Proposal = env.Proposal
 		t.RuleID = strings.TrimSpace(env.RuleID)
+		t.PolicyHash = strings.TrimSpace(env.PolicyHash)
+		t.ExecutionContextHash = strings.TrimSpace(env.ExecutionContextHash)
+		t.ConfigHash = strings.TrimSpace(env.ConfigHash)
 	} else if err := json.Unmarshal(proposalPlain, &t.Proposal); err != nil {
 		return kernel.ApprovalTicket{}, kernel.WrapError(kernel.ErrApprovalTampered, "ApprovalStore", "corrupted proposal payload")
 	}

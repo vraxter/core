@@ -169,6 +169,38 @@ func (d *DB) Path() string {
 	return d.path
 }
 
+// QuickCheck executes PRAGMA quick_check to detect SQLite B-tree corruption.
+func (d *DB) QuickCheck(ctx context.Context) error {
+	if d == nil || d.sqlDB == nil {
+		return kernel.WrapError(kernel.ErrInvalidConfig, "DB.QuickCheck", "database is closed")
+	}
+	var res string
+	if err := d.sqlDB.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&res); err != nil {
+		return kernel.WrapError(kernel.ErrAuditFailure, "DB.QuickCheck", err.Error())
+	}
+	if !strings.EqualFold(strings.TrimSpace(res), "ok") {
+		return kernel.WrapError(kernel.ErrAuditTampered, "DB.QuickCheck", "SQLite integrity check failed: "+res)
+	}
+	return nil
+}
+
+// VacuumInto writes a transactionally consistent snapshot of the SQLite database
+// to dstPath without stopping active readers or corrupting WAL state.
+func (d *DB) VacuumInto(ctx context.Context, dstPath string) error {
+	if d == nil || d.sqlDB == nil {
+		return kernel.WrapError(kernel.ErrInvalidConfig, "DB.VacuumInto", "database is closed")
+	}
+	absDst, err := filepath.Abs(dstPath)
+	if err != nil {
+		return err
+	}
+	escaped := strings.ReplaceAll(absDst, "'", "''")
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	_, err = d.sqlDB.ExecContext(ctx, "VACUUM INTO '"+escaped+"'")
+	return err
+}
+
 // Close closes SQLite connections first and then releases the exclusive OS lock.
 func (d *DB) Close() error {
 	if d == nil {

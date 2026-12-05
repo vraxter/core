@@ -80,6 +80,16 @@ const (
 	ErrAlreadyRunning sentinelError = "vraxter: kernel already running"
 	ErrNotRunning     sentinelError = "vraxter: kernel not running"
 	ErrShuttingDown   sentinelError = "vraxter: kernel shutting down"
+
+	// P0 reliability, governance, backup, and AOT cache errors.
+	ErrOperationNotFound      sentinelError = "vraxter: operation not found"
+	ErrOperationIndeterminate sentinelError = "vraxter: operation has indeterminate external effect; explicit reconciliation required"
+	ErrFourEyesViolation      sentinelError = "vraxter: four-eyes violation: requester cannot approve own action"
+	ErrGovernanceDowngrade    sentinelError = "vraxter: governance downgrade rejected by operational profile"
+	ErrApprovalContextChanged sentinelError = "vraxter: policy_hash or execution_context_hash changed since approval was requested"
+	ErrBackupInconsistent     sentinelError = "vraxter: backup snapshot failed dual-sink consistency verification"
+	ErrRestoreInvalidated     sentinelError = "vraxter: approval invalidated by backup restore"
+	ErrAOTCacheTampered       sentinelError = "vraxter: WASM AOT cache MAC verification failed"
 )
 
 // KernelError attaches structured operation context to a sentinel error while

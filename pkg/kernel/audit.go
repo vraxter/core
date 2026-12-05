@@ -32,22 +32,38 @@ const (
 	AuditPlanRejected         AuditEventKind = "plan_rejected"
 	AuditArtifactEmitted      AuditEventKind = "artifact_emitted"
 	AuditPlaybookSaved        AuditEventKind = "playbook_saved"
+	AuditDaemonStarted        AuditEventKind = "daemon_started"
+	AuditGovernanceDowngrade  AuditEventKind = "governance_downgrade"
+	AuditRecoveryDetected     AuditEventKind = "recovery_detected"
+	AuditOperationReconciled  AuditEventKind = "operation_reconciled"
+	AuditBackupCreated        AuditEventKind = "backup_created"
+	AuditBackupRestored       AuditEventKind = "backup_restored"
 )
 
 // AuditEntryInput is the caller-supplied payload submitted to AuditLedger.Append.
 type AuditEntryInput struct {
-	TenantID      string          `json:"tenant_id"`
-	VerticalID    string          `json:"vertical_id"`
-	PrincipalID   string          `json:"principal_id,omitempty"`
-	PrincipalRole Role            `json:"principal_role,omitempty"`
-	Kind          AuditEventKind  `json:"kind"`
-	DecisionID    string          `json:"decision_id,omitempty"`
-	ApprovalID    string          `json:"approval_id,omitempty"`
-	ActionHash    string          `json:"action_hash,omitempty"`
-	ParentEventID string          `json:"parent_event_id,omitempty"`
-	CorrelationID string          `json:"correlation_id,omitempty"`
-	Summary       string          `json:"summary"`
-	Payload       json.RawMessage `json:"payload,omitempty"`
+	TenantID             string          `json:"tenant_id"`
+	VerticalID           string          `json:"vertical_id"`
+	PrincipalID          string          `json:"principal_id,omitempty"`
+	PrincipalRole        Role            `json:"principal_role,omitempty"`
+	Kind                 AuditEventKind  `json:"kind"`
+	DecisionID           string          `json:"decision_id,omitempty"`
+	ApprovalID           string          `json:"approval_id,omitempty"`
+	ActionHash           string          `json:"action_hash,omitempty"`
+	ParentEventID        string          `json:"parent_event_id,omitempty"`
+	CorrelationID        string          `json:"correlation_id,omitempty"`
+	ConfigHash           string          `json:"config_hash,omitempty"`
+	PolicyHash           string          `json:"policy_hash,omitempty"`
+	ExecutionContextHash string          `json:"execution_context_hash,omitempty"`
+	KernelVersion        string          `json:"kernel_version,omitempty"`
+	ObjectiveID          string          `json:"objective_id,omitempty"`
+	PlanHash             string          `json:"plan_hash,omitempty"`
+	RequestedBy          string          `json:"requested_by,omitempty"`
+	ApprovedBy           string          `json:"approved_by,omitempty"`
+	SkillVersion         string          `json:"skill_version,omitempty"`
+	WASMSHA256           string          `json:"wasm_sha256,omitempty"`
+	Summary              string          `json:"summary"`
+	Payload              json.RawMessage `json:"payload,omitempty"`
 }
 
 // Normalize canonicalizes TenantID and trims whitespace.
@@ -57,29 +73,49 @@ func (a *AuditEntryInput) Normalize() {
 	a.PrincipalID = strings.TrimSpace(a.PrincipalID)
 	a.ParentEventID = strings.TrimSpace(a.ParentEventID)
 	a.CorrelationID = strings.TrimSpace(a.CorrelationID)
+	a.ConfigHash = strings.TrimSpace(a.ConfigHash)
+	a.PolicyHash = strings.TrimSpace(a.PolicyHash)
+	a.ExecutionContextHash = strings.TrimSpace(a.ExecutionContextHash)
+	a.KernelVersion = strings.TrimSpace(a.KernelVersion)
+	a.ObjectiveID = strings.TrimSpace(a.ObjectiveID)
+	a.PlanHash = strings.TrimSpace(a.PlanHash)
+	a.RequestedBy = strings.TrimSpace(a.RequestedBy)
+	a.ApprovedBy = strings.TrimSpace(a.ApprovedBy)
+	a.SkillVersion = strings.TrimSpace(a.SkillVersion)
+	a.WASMSHA256 = strings.ToLower(strings.TrimSpace(a.WASMSHA256))
 	a.Summary = strings.TrimSpace(a.Summary)
 }
 
 // AuditEntry is a signed, hash-chained forensic ledger record.
 type AuditEntry struct {
-	Seq           uint64          `json:"seq"`
-	ID            string          `json:"id"`
-	Timestamp     time.Time       `json:"timestamp"`
-	PrevHash      string          `json:"prev_hash"`
-	EntryHash     string          `json:"entry_hash"`
-	Signature     string          `json:"signature"`
-	TenantID      string          `json:"tenant_id"`
-	VerticalID    string          `json:"vertical_id"`
-	PrincipalID   string          `json:"principal_id,omitempty"`
-	PrincipalRole Role            `json:"principal_role,omitempty"`
-	Kind          AuditEventKind  `json:"kind"`
-	DecisionID    string          `json:"decision_id,omitempty"`
-	ApprovalID    string          `json:"approval_id,omitempty"`
-	ActionHash    string          `json:"action_hash,omitempty"`
-	ParentEventID string          `json:"parent_event_id,omitempty"`
-	CorrelationID string          `json:"correlation_id,omitempty"`
-	Summary       string          `json:"summary"`
-	Payload       json.RawMessage `json:"payload,omitempty"`
+	Seq                  uint64          `json:"seq"`
+	ID                   string          `json:"id"`
+	Timestamp            time.Time       `json:"timestamp"`
+	PrevHash             string          `json:"prev_hash"`
+	EntryHash            string          `json:"entry_hash"`
+	Signature            string          `json:"signature"`
+	TenantID             string          `json:"tenant_id"`
+	VerticalID           string          `json:"vertical_id"`
+	PrincipalID          string          `json:"principal_id,omitempty"`
+	PrincipalRole        Role            `json:"principal_role,omitempty"`
+	Kind                 AuditEventKind  `json:"kind"`
+	DecisionID           string          `json:"decision_id,omitempty"`
+	ApprovalID           string          `json:"approval_id,omitempty"`
+	ActionHash           string          `json:"action_hash,omitempty"`
+	ParentEventID        string          `json:"parent_event_id,omitempty"`
+	CorrelationID        string          `json:"correlation_id,omitempty"`
+	ConfigHash           string          `json:"config_hash,omitempty"`
+	PolicyHash           string          `json:"policy_hash,omitempty"`
+	ExecutionContextHash string          `json:"execution_context_hash,omitempty"`
+	KernelVersion        string          `json:"kernel_version,omitempty"`
+	ObjectiveID          string          `json:"objective_id,omitempty"`
+	PlanHash             string          `json:"plan_hash,omitempty"`
+	RequestedBy          string          `json:"requested_by,omitempty"`
+	ApprovedBy           string          `json:"approved_by,omitempty"`
+	SkillVersion         string          `json:"skill_version,omitempty"`
+	WASMSHA256           string          `json:"wasm_sha256,omitempty"`
+	Summary              string          `json:"summary"`
+	Payload              json.RawMessage `json:"payload,omitempty"`
 }
 
 // AuditFilter scopes forensic log queries.

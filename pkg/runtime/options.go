@@ -44,6 +44,10 @@ type builderOptions struct {
 	fastWorkers          int
 	slowWorkers          int
 	clock                func() time.Time
+	profileFloor         config.OperationalProfile
+	kernelVersion        string
+	aotCacheDir          string
+	sqliteQuickCheck     bool
 }
 
 // Option configures a Builder immutably.
@@ -205,5 +209,37 @@ func WithWorkerPools(fastQueue, slowQueue, fastWorkers, slowWorkers int) Option 
 func WithClock(clock func() time.Time) Option {
 	return func(o *builderOptions) {
 		o.clock = clock
+	}
+}
+
+// WithServiceProfileFloor enforces a service-level minimum governance profile
+// (e.g. production) outside config.yaml so YAML edits cannot silently downgrade
+// four-eyes or operational profile posture.
+func WithServiceProfileFloor(floor config.OperationalProfile) Option {
+	return func(o *builderOptions) {
+		o.profileFloor = floor
+	}
+}
+
+// WithKernelVersion stamps the exact running kernel version onto AuditLedger
+// entries and OperationRecords for provenance reconstruction.
+func WithKernelVersion(version string) Option {
+	return func(o *builderOptions) {
+		o.kernelVersion = version
+	}
+}
+
+// WithAOTCacheDir enables the HMAC-authenticated disk-backed Wazero AOT
+// compilation cache at dir (protected by an HKDF-derived sub-key from master.key).
+func WithAOTCacheDir(dir string) Option {
+	return func(o *builderOptions) {
+		o.aotCacheDir = dir
+	}
+}
+
+// WithSQLiteQuickCheck runs PRAGMA quick_check on state.db at boot.
+func WithSQLiteQuickCheck(enabled bool) Option {
+	return func(o *builderOptions) {
+		o.sqliteQuickCheck = enabled
 	}
 }

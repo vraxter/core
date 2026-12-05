@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/vraxter/core/pkg/config"
 	"github.com/vraxter/core/pkg/kernel"
 )
 
@@ -79,26 +80,38 @@ func (ce *ConverseEngine) buildExecutionPlan(
 	if err != nil {
 		return kernel.ExecutionPlan{}, err
 	}
+	var hashes config.ConfigHashes
+	if ce.cfg.ContextHashes != nil {
+		stepTargets := make([]string, 0, len(steps))
+		for _, s := range steps {
+			stepTargets = append(stepTargets, s.Target)
+		}
+		hashes = ce.cfg.ContextHashes(sess.TenantID, sess.VerticalID, stepTargets)
+	}
 	summary := fmt.Sprintf("%d planned step(s)", len(steps))
 	if cogResp.AssistantMessage != "" {
 		summary = cogResp.AssistantMessage
 	}
 
 	return kernel.ExecutionPlan{
-		PlanID:            planUUID.String(),
-		TenantID:          sess.TenantID,
-		VerticalID:        sess.VerticalID,
-		SessionID:         sess.SessionID,
-		TurnSeq:           turnSeq,
-		CorrelationID:     sess.CorrelationID,
-		PlanHash:          planHash,
-		Summary:           summary,
-		Steps:             steps,
-		Artifacts:         slices.Clone(cogResp.Artifacts),
-		RequiresSynthesis: cogResp.RequiresSynthesis,
-		AssistantMessage:  cogResp.AssistantMessage,
-		Status:            kernel.PlanStatusPendingConfirmation,
-		CreatedAt:         ce.cfg.Clock().UTC(),
+		PlanID:               planUUID.String(),
+		TenantID:             sess.TenantID,
+		VerticalID:           sess.VerticalID,
+		SessionID:            sess.SessionID,
+		TurnSeq:              turnSeq,
+		CorrelationID:        sess.CorrelationID,
+		PlanHash:             planHash,
+		PolicyHash:           hashes.PolicyHash,
+		ExecutionContextHash: hashes.ExecutionContextHash,
+		ConfigHash:           hashes.ConfigHash,
+		RequestedBy:          principal.ID,
+		Summary:              summary,
+		Steps:                steps,
+		Artifacts:            slices.Clone(cogResp.Artifacts),
+		RequiresSynthesis:    cogResp.RequiresSynthesis,
+		AssistantMessage:     cogResp.AssistantMessage,
+		Status:               kernel.PlanStatusPendingConfirmation,
+		CreatedAt:            ce.cfg.Clock().UTC(),
 	}, nil
 }
 
@@ -120,6 +133,41 @@ func shouldPauseForPlanApproval(mode kernel.PlanMode, plan kernel.ExecutionPlan)
 		}
 	}
 	return false
+}
+
+func (ce *ConverseEngine) verifyPlanApprovalConstraints(ctx context.Context, principal kernel.Principal, req kernel.ResolvePlanRequest) error {
+	plan, err := ce.cfg.Plans.GetPlan(ctx, principal, req.SessionID, req.PlanID)
+	if err != nil {
+		return err
+	}
+	if exp := strings.TrimSpace(req.ExpectedPlanHash); exp != "" && exp != plan.PlanHash {
+		return kernel.WrapError(kernel.ErrPlanTampered, "ConverseEngine.ResolvePlan", "expected_plan_hash does not match persisted plan_hash")
+	}
+	if exp := strings.TrimSpace(req.ExpectedPolicyHash); exp != "" && plan.PolicyHash != "" && exp != plan.PolicyHash {
+		return kernel.WrapError(kernel.ErrApprovalContextChanged, "ConverseEngine.ResolvePlan", "expected_policy_hash does not match plan policy_hash")
+	}
+	if exp := strings.TrimSpace(req.ExpectedExecutionContextHash); exp != "" && plan.ExecutionContextHash != "" && exp != plan.ExecutionContextHash {
+		return kernel.WrapError(kernel.ErrApprovalContextChanged, "ConverseEngine.ResolvePlan", "expected_execution_context_hash does not match plan execution_context_hash")
+	}
+	if ce.cfg.FourEyes != nil && ce.cfg.FourEyes(plan.TenantID, plan.VerticalID) {
+		if reqBy := strings.TrimSpace(plan.RequestedBy); reqBy != "" && strings.EqualFold(reqBy, strings.TrimSpace(principal.ID)) {
+			return kernel.WrapError(kernel.ErrFourEyesViolation, "ConverseEngine.ResolvePlan", "requester "+reqBy+" cannot approve own plan under four-eyes governance")
+		}
+	}
+	if ce.cfg.ContextHashes != nil && (plan.PolicyHash != "" || plan.ExecutionContextHash != "") {
+		stepTargets := make([]string, 0, len(plan.Steps))
+		for _, s := range plan.Steps {
+			stepTargets = append(stepTargets, s.Target)
+		}
+		cur := ce.cfg.ContextHashes(plan.TenantID, plan.VerticalID, stepTargets)
+		if plan.PolicyHash != "" && cur.PolicyHash != "" && plan.PolicyHash != cur.PolicyHash {
+			return kernel.WrapError(kernel.ErrApprovalContextChanged, "ConverseEngine.ResolvePlan", "policy_hash changed since plan was proposed")
+		}
+		if plan.ExecutionContextHash != "" && cur.ExecutionContextHash != "" && plan.ExecutionContextHash != cur.ExecutionContextHash {
+			return kernel.WrapError(kernel.ErrApprovalContextChanged, "ConverseEngine.ResolvePlan", "execution_context_hash changed since plan was proposed")
+		}
+	}
+	return nil
 }
 
 func matchSpecialistID(specialists []kernel.SpecialistProfile, target string) string {

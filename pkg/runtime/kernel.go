@@ -39,6 +39,7 @@ type Kernel struct {
 	db                   *storage.DB
 	keyRing              *crypto.KeyRing
 	secretStore          *storage.SecretStore
+	operationStore       *storage.OperationStore
 	sessionStore         *storage.SessionStore
 	planStore            *storage.PlanStore
 	topologyStore        *storage.TopologyStore
@@ -51,6 +52,9 @@ type Kernel struct {
 	decider              *llm.GuardedDecider
 	customDecider        kernel.StructuredDecider
 	clock                func() time.Time
+	profileFloor         config.OperationalProfile
+	kernelVersion        string
+	recoveryReport       kernel.RecoveryReport
 	corporateSkillKeys   []ed25519.PublicKey
 	ephemeralSkillKeys   []ed25519.PublicKey
 	allowEphemeralSkills bool
@@ -84,16 +88,16 @@ func (k *Kernel) Stop(ctx context.Context) error {
 	return stopErr
 }
 
-// Health inspects runtime state, AirgapMode posture, AuditLedger integrity,
-// and cognitive CircuitBreaker status.
+// Health inspects runtime state, AirgapMode posture, O(1) incrementally verified
+// AuditLedger head status, and cognitive CircuitBreaker status.
+// For full O(N) dual-sink cryptographic chain verification, call VerifyAudit.
 func (k *Kernel) Health(ctx context.Context) HealthStatus {
 	k.cfgMu.RLock()
 	cfg := k.cfg
 	decider := k.decider
 	k.cfgMu.RUnlock()
 
-	report, err := k.ledger.Verify(ctx)
-	auditOK := err == nil && report.Valid
+	auditOK, lastSeq, _ := k.ledger.HeadStatus()
 
 	circuit := "disabled"
 	if decider != nil && decider.Breaker() != nil {
@@ -105,7 +109,7 @@ func (k *Kernel) Health(ctx context.Context) HealthStatus {
 		VerticalID:       cfg.VerticalID,
 		AirgapMode:       cfg.Security.AirgapMode,
 		AuditValid:       auditOK,
-		AuditEntries:     report.EntriesChecked,
+		AuditEntries:     lastSeq,
 		CognitiveCircuit: circuit,
 	}
 }

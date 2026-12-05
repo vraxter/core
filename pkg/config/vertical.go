@@ -130,6 +130,7 @@ type VerticalConfig struct {
 	TenantID             string                `json:"tenant_id" yaml:"tenant_id"`
 	VerticalID           string                `json:"vertical_id" yaml:"vertical_id"`
 	DisplayName          string                `json:"display_name,omitempty" yaml:"display_name,omitempty"`
+	Governance           GovernanceConfig      `json:"governance,omitempty" yaml:"governance,omitempty"`
 	OODA                 OODAConfig            `json:"ooda,omitempty" yaml:"ooda,omitempty"`
 	StateLimits          StateLimitsConfig     `json:"state_limits" yaml:"state_limits"`
 	FastPathRules        []FastPathRuleConfig  `json:"fast_path_rules,omitempty" yaml:"fast_path_rules,omitempty"`
