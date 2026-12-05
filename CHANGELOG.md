@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.1] - 2026-12-05
+
+### Fixed
+
+- **Canonical Node I/O SHA-256 in `EvidenceBundle` (`internal/objective/evidence.go`):** Compute `input_sha256` and `output_sha256` over RFC 8785 JCS canonical JSON so offline `VerifyEvidenceBundle` remains 100% invariant across pretty-printed/reformatted JSON files.
+
+---
+
 ## [1.4.0] - 2026-12-05
 
 **Phase P1 — Objective Execution Platform (Hito 2 — Objective Engine)**: persistent multi-step Objective/PlanVersion/WorkflowNode execution engine, deterministic DAG workflow execution with typed mappings and pure CEL conditions, separated `CapabilityRegistry` and interchangeable Planners, pure operational Evaluator with bounded immutable replanning, unified single-route `SkillService.ExecuteSkill`, and offline-verifiable signed `EvidenceBundle`s.

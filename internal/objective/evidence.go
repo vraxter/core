@@ -181,6 +181,13 @@ func sha256HexBytes(raw json.RawMessage) string {
 	if len(raw) == 0 {
 		return ""
 	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err == nil {
+		if canon, cErr := crypto.CanonicalMarshal(v); cErr == nil {
+			sum := sha256.Sum256(canon)
+			return hex.EncodeToString(sum[:])
+		}
+	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
