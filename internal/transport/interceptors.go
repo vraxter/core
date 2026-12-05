@@ -171,10 +171,18 @@ func allowedRolesForMethod(fullMethod string) []kernel.Role {
 		"/vraxter.v1.SessionService/ListSessions",
 		"/vraxter.v1.TopologyService/QueryBlastRadius",
 		"/vraxter.v1.TopologyService/GetNode",
-		"/vraxter.v1.PlaybookService/SearchPlaybooks":
+		"/vraxter.v1.PlaybookService/SearchPlaybooks",
+		"/vraxter.v1.ObjectiveService/GetObjective",
+		"/vraxter.v1.ObjectiveService/ListObjectives",
+		"/vraxter.v1.ObjectiveService/ExportEvidence",
+		"/vraxter.v1.ObjectiveService/ListCapabilities":
 		return allRoles
 	case "/vraxter.v1.EventService/IngestEvent",
 		"/vraxter.v1.ApprovalService/ResolveApproval",
+		"/vraxter.v1.SkillService/ExecuteSkill",
+		"/vraxter.v1.ObjectiveService/CreateObjective",
+		"/vraxter.v1.ObjectiveService/ResumeObjective",
+		"/vraxter.v1.ObjectiveService/AbortObjective",
 		"/vraxter.v1.SessionService/CreateSession",
 		"/vraxter.v1.SessionService/AppendTurn",
 		"/vraxter.v1.SessionService/ShareSession",

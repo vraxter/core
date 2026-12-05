@@ -1469,6 +1469,30 @@ func (m *mockBackend) SearchPlaybooks(context.Context, string, string, string, i
 	defer m.mu.Unlock()
 	return m.playbooks, m.searchPBErr
 }
+func (m *mockBackend) ExecuteSkill(context.Context, kernel.ExecuteSkillRequest) (kernel.ObjectiveRunResult, error) {
+	return kernel.ObjectiveRunResult{Objective: kernel.Objective{ObjectiveID: "obj-mock", Status: kernel.ObjectiveCompleted}}, nil
+}
+func (m *mockBackend) CreateObjective(context.Context, kernel.CreateObjectiveRequest) (kernel.ObjectiveRunResult, error) {
+	return kernel.ObjectiveRunResult{Objective: kernel.Objective{ObjectiveID: "obj-mock", Status: kernel.ObjectiveCompleted}}, nil
+}
+func (m *mockBackend) GetObjective(context.Context, kernel.Principal, string) (kernel.ObjectiveRunResult, error) {
+	return kernel.ObjectiveRunResult{Objective: kernel.Objective{ObjectiveID: "obj-mock", Status: kernel.ObjectiveCompleted}}, nil
+}
+func (m *mockBackend) ListObjectives(context.Context, kernel.Principal, kernel.ObjectiveStatus, int) ([]kernel.Objective, error) {
+	return nil, nil
+}
+func (m *mockBackend) ResumeObjective(context.Context, kernel.Principal, string) (kernel.ObjectiveRunResult, error) {
+	return kernel.ObjectiveRunResult{Objective: kernel.Objective{ObjectiveID: "obj-mock", Status: kernel.ObjectiveCompleted}}, nil
+}
+func (m *mockBackend) AbortObjective(context.Context, kernel.Principal, string, string) (kernel.ObjectiveRunResult, error) {
+	return kernel.ObjectiveRunResult{Objective: kernel.Objective{ObjectiveID: "obj-mock", Status: kernel.ObjectiveAborted}}, nil
+}
+func (m *mockBackend) ExportEvidenceBundle(context.Context, kernel.Principal, string) (kernel.EvidenceBundle, error) {
+	return kernel.EvidenceBundle{BundleVersion: 1, BundleID: "ev-mock", ObjectiveID: "obj-mock"}, nil
+}
+func (m *mockBackend) ListCapabilities(context.Context, string, string) ([]kernel.CapabilityMetadata, error) {
+	return nil, nil
+}
 
 func TestTopologyPlaybookAndListSkillsRPCs(t *testing.T) {
 	be := newDefaultMockBackend()

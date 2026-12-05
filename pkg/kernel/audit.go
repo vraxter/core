@@ -38,6 +38,14 @@ const (
 	AuditOperationReconciled  AuditEventKind = "operation_reconciled"
 	AuditBackupCreated        AuditEventKind = "backup_created"
 	AuditBackupRestored       AuditEventKind = "backup_restored"
+	AuditObjectiveCreated     AuditEventKind = "objective_created"
+	AuditObjectivePlanVersion AuditEventKind = "objective_plan_versioned"
+	AuditObjectiveEvaluating  AuditEventKind = "objective_evaluating"
+	AuditObjectiveReplanning  AuditEventKind = "objective_replanning"
+	AuditObjectiveCompleted   AuditEventKind = "objective_completed"
+	AuditObjectiveFailed      AuditEventKind = "objective_failed"
+	AuditObjectiveAborted     AuditEventKind = "objective_aborted"
+	AuditEvidenceEmitted      AuditEventKind = "evidence_emitted"
 )
 
 // AuditEntryInput is the caller-supplied payload submitted to AuditLedger.Append.

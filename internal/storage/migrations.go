@@ -251,6 +251,50 @@ ALTER TABLE audit_entries ADD COLUMN skill_version TEXT NOT NULL DEFAULT '';
 ALTER TABLE audit_entries ADD COLUMN wasm_sha256 TEXT NOT NULL DEFAULT '';
 `,
 		},
+		{
+			version: 7,
+			ddl: `
+CREATE TABLE IF NOT EXISTS objectives (
+	objective_id        TEXT PRIMARY KEY,
+	tenant_id           TEXT NOT NULL,
+	vertical_id         TEXT NOT NULL,
+	status              TEXT NOT NULL,
+	active_plan_version INTEGER NOT NULL DEFAULT 0,
+	key_version         INTEGER NOT NULL DEFAULT 1,
+	record_ciphertext   BLOB NOT NULL,
+	created_at          TEXT NOT NULL,
+	updated_at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_objectives_scope ON objectives (tenant_id, vertical_id, status, updated_at);
+CREATE TABLE IF NOT EXISTS objective_plans (
+	objective_id      TEXT NOT NULL,
+	plan_version      INTEGER NOT NULL,
+	tenant_id         TEXT NOT NULL,
+	vertical_id       TEXT NOT NULL,
+	plan_hash         TEXT NOT NULL,
+	workflow_status   TEXT NOT NULL,
+	key_version       INTEGER NOT NULL DEFAULT 1,
+	plan_ciphertext   BLOB NOT NULL,
+	created_at        TEXT NOT NULL,
+	updated_at        TEXT NOT NULL,
+	PRIMARY KEY (objective_id, plan_version)
+);
+CREATE TABLE IF NOT EXISTS workflow_nodes (
+	objective_id      TEXT NOT NULL,
+	plan_version      INTEGER NOT NULL,
+	node_id           TEXT NOT NULL,
+	tenant_id         TEXT NOT NULL,
+	vertical_id       TEXT NOT NULL,
+	status            TEXT NOT NULL,
+	operation_id      TEXT NOT NULL DEFAULT '',
+	key_version       INTEGER NOT NULL DEFAULT 1,
+	node_ciphertext   BLOB NOT NULL,
+	updated_at        TEXT NOT NULL,
+	PRIMARY KEY (objective_id, plan_version, node_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workflow_nodes_status ON workflow_nodes (tenant_id, vertical_id, status);
+`,
+		},
 	}
 }
 

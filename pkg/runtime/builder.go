@@ -255,6 +255,7 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		rollback()
 		return nil, err
 	}
+	_, _ = pers.objectiveStore.MarkInterruptedWorkflowNodesOnBoot(ctx, clock().UTC())
 	if err := emitDaemonStartedAudit(ctx, cfg, pers.ledger, kernelVer, b.opts.profileFloor, wasmRuntime.AOTCacheTampered()); err != nil {
 		rollback()
 		return nil, err
@@ -329,5 +330,6 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		return nil, err
 	}
 	k.converse = converseEng
+	k.initObjectiveEngine(pers, wasmExec, deciderIfc)
 	return k, nil
 }

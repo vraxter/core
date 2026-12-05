@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/vraxter/core/internal/audit"
+	"github.com/vraxter/core/internal/capability"
 	"github.com/vraxter/core/internal/crypto"
 	"github.com/vraxter/core/internal/llm"
+	"github.com/vraxter/core/internal/objective"
 	"github.com/vraxter/core/internal/ooda"
+	"github.com/vraxter/core/internal/planner"
 	"github.com/vraxter/core/internal/policy"
 	"github.com/vraxter/core/internal/sandbox"
 	"github.com/vraxter/core/internal/storage"
@@ -40,10 +44,15 @@ type Kernel struct {
 	keyRing              *crypto.KeyRing
 	secretStore          *storage.SecretStore
 	operationStore       *storage.OperationStore
+	objectiveStore       *storage.ObjectiveStore
 	sessionStore         *storage.SessionStore
 	planStore            *storage.PlanStore
 	topologyStore        *storage.TopologyStore
 	playbookStore        *storage.PlaybookStore
+	capabilities         *capability.Registry
+	detPlanner           *planner.DeterministicPlanner
+	objectiveEngine      *objective.Engine
+	auditSignKey         ed25519.PrivateKey
 	rbacLookup           *dynamicRBACLookup
 	artifactWriter       *ooda.ArtifactWriter
 	ledger               *audit.Ledger
@@ -81,6 +90,7 @@ func (k *Kernel) Stop(ctx context.Context) error {
 	k.closeOnce.Do(func() {
 		errEngine := k.engine.Stop(ctx)
 		errLedger := k.ledger.Close()
+		crypto.Zeroize(k.auditSignKey)
 		k.keyRing.Close()
 		errDB := k.db.Close()
 		stopErr = errors.Join(errEngine, errLedger, errDB)
@@ -175,6 +185,11 @@ func (k *Kernel) ResolveApproval(ctx context.Context, req kernel.ApprovalResolut
 	}
 
 	if res.PolicyDecision == nil || !res.PolicyDecision.Allowed {
+		return res, nil, nil
+	}
+	// Approvals originating from an Objective workflow node are executed once by
+	// ResumeObjective so DAG state, OperationStore, and verifiers never double-run.
+	if strings.HasPrefix(res.Ticket.Proposal.EventID, "obj-") {
 		return res, nil, nil
 	}
 

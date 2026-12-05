@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service ObjectiveService {
+  rpc CreateObjective(CreateObjectiveRequest) returns (CreateObjectiveResponse);
+  rpc GetObjective(GetObjectiveRequest) returns (GetObjectiveResponse);
+  rpc ListObjectives(ListObjectivesRequest) returns (ListObjectivesResponse);
+  rpc ResumeObjective(ResumeObjectiveRequest) returns (ResumeObjectiveResponse);
+  rpc AbortObjective(AbortObjectiveRequest) returns (AbortObjectiveResponse);
+  rpc ExportEvidence(ExportEvidenceRequest) returns (ExportEvidenceResponse);
+  rpc ListCapabilities(ListCapabilitiesRequest) returns (ListCapabilitiesResponse);
+}
+
+message CreateObjectiveRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  bytes spec_json = 3;
+}
+
+message CreateObjectiveResponse {
+  string objective_id = 1;
+  string status = 2;
+  bytes result_json = 3;
+}
+
+message GetObjectiveRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string objective_id = 3;
+}
+
+message GetObjectiveResponse {
+  string objective_id = 1;
+  string status = 2;
+  bytes result_json = 3;
+}
+
+message ListObjectivesRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string status = 3;
+  int32 limit = 4;
+}
+
+message ListObjectivesResponse {
+  bytes objectives_json = 1;
+}
+
+message ResumeObjectiveRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string objective_id = 3;
+}
+
+message ResumeObjectiveResponse {
+  string objective_id = 1;
+  string status = 2;
+  bytes result_json = 3;
+}
+
+message AbortObjectiveRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string objective_id = 3;
+  string reason = 4;
+}
+
+message AbortObjectiveResponse {
+  string objective_id = 1;
+  string status = 2;
+  bytes result_json = 3;
+}
+
+message ExportEvidenceRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string objective_id = 3;
+}
+
+message ExportEvidenceResponse {
+  string bundle_id = 1;
+  bytes bundle_json = 2;
+}
+
+message ListCapabilitiesRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+}
+
+message ListCapabilitiesResponse {
+  bytes capabilities_json = 1;
+}

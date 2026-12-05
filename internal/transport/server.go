@@ -61,6 +61,14 @@ type Backend interface {
 	SavePlaybook(ctx context.Context, principal kernel.Principal, in kernel.SavePlaybookInput) (kernel.Playbook, error)
 	PromoteSessionToPlaybook(ctx context.Context, principal kernel.Principal, in kernel.PromoteSessionInput) (kernel.Playbook, error)
 	SearchPlaybooks(ctx context.Context, tenantID, verticalID, query string, limit int) ([]kernel.Playbook, error)
+	ExecuteSkill(ctx context.Context, req kernel.ExecuteSkillRequest) (kernel.ObjectiveRunResult, error)
+	CreateObjective(ctx context.Context, req kernel.CreateObjectiveRequest) (kernel.ObjectiveRunResult, error)
+	GetObjective(ctx context.Context, principal kernel.Principal, objectiveID string) (kernel.ObjectiveRunResult, error)
+	ListObjectives(ctx context.Context, principal kernel.Principal, status kernel.ObjectiveStatus, limit int) ([]kernel.Objective, error)
+	ResumeObjective(ctx context.Context, principal kernel.Principal, objectiveID string) (kernel.ObjectiveRunResult, error)
+	AbortObjective(ctx context.Context, principal kernel.Principal, objectiveID, reason string) (kernel.ObjectiveRunResult, error)
+	ExportEvidenceBundle(ctx context.Context, principal kernel.Principal, objectiveID string) (kernel.EvidenceBundle, error)
+	ListCapabilities(ctx context.Context, tenantID, verticalID string) ([]kernel.CapabilityMetadata, error)
 }
 
 // ServerConfig configures the segregated gRPC listeners (UDS and/or TCP mTLS 1.3).
@@ -231,5 +239,6 @@ func (s *Server) buildGRPCServer(creds credentials.TransportCredentials) *grpc.S
 	vraxterv1.RegisterSessionServiceServer(srv, &sessionService{backend: s.backend})
 	vraxterv1.RegisterTopologyServiceServer(srv, &topologyService{backend: s.backend})
 	vraxterv1.RegisterPlaybookServiceServer(srv, &playbookService{backend: s.backend})
+	vraxterv1.RegisterObjectiveServiceServer(srv, &objectiveService{backend: s.backend})
 	return srv
 }

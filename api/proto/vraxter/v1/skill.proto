@@ -9,6 +9,7 @@ service SkillService {
   rpc VerifySkill(VerifySkillRequest) returns (VerifySkillResponse);
   rpc LoadBundle(LoadBundleRequest) returns (LoadBundleResponse);
   rpc ListSkills(ListSkillsRequest) returns (ListSkillsResponse);
+  rpc ExecuteSkill(ExecuteSkillRequest) returns (ExecuteSkillResponse);
 }
 
 message SkillInfo {
@@ -61,4 +62,19 @@ message ListSkillsRequest {
 
 message ListSkillsResponse {
   repeated SkillInfo skills = 1;
+}
+
+message ExecuteSkillRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string skill_name = 3;
+  bytes input_json = 4;
+  repeated string secret_refs = 5;
+  string idempotency_key = 6;
+}
+
+message ExecuteSkillResponse {
+  string objective_id = 1;
+  string status = 2;
+  bytes result_json = 3;
 }

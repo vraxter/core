@@ -23,6 +23,7 @@ const (
 	SkillService_VerifySkill_FullMethodName  = "/vraxter.v1.SkillService/VerifySkill"
 	SkillService_LoadBundle_FullMethodName   = "/vraxter.v1.SkillService/LoadBundle"
 	SkillService_ListSkills_FullMethodName   = "/vraxter.v1.SkillService/ListSkills"
+	SkillService_ExecuteSkill_FullMethodName = "/vraxter.v1.SkillService/ExecuteSkill"
 )
 
 // SkillServiceClient is the client API for SkillService service.
@@ -33,6 +34,7 @@ type SkillServiceClient interface {
 	VerifySkill(ctx context.Context, in *VerifySkillRequest, opts ...grpc.CallOption) (*VerifySkillResponse, error)
 	LoadBundle(ctx context.Context, in *LoadBundleRequest, opts ...grpc.CallOption) (*LoadBundleResponse, error)
 	ListSkills(ctx context.Context, in *ListSkillsRequest, opts ...grpc.CallOption) (*ListSkillsResponse, error)
+	ExecuteSkill(ctx context.Context, in *ExecuteSkillRequest, opts ...grpc.CallOption) (*ExecuteSkillResponse, error)
 }
 
 type skillServiceClient struct {
@@ -83,6 +85,16 @@ func (c *skillServiceClient) ListSkills(ctx context.Context, in *ListSkillsReque
 	return out, nil
 }
 
+func (c *skillServiceClient) ExecuteSkill(ctx context.Context, in *ExecuteSkillRequest, opts ...grpc.CallOption) (*ExecuteSkillResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExecuteSkillResponse)
+	err := c.cc.Invoke(ctx, SkillService_ExecuteSkill_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SkillServiceServer is the server API for SkillService service.
 // All implementations must embed UnimplementedSkillServiceServer
 // for forward compatibility.
@@ -91,6 +103,7 @@ type SkillServiceServer interface {
 	VerifySkill(context.Context, *VerifySkillRequest) (*VerifySkillResponse, error)
 	LoadBundle(context.Context, *LoadBundleRequest) (*LoadBundleResponse, error)
 	ListSkills(context.Context, *ListSkillsRequest) (*ListSkillsResponse, error)
+	ExecuteSkill(context.Context, *ExecuteSkillRequest) (*ExecuteSkillResponse, error)
 	mustEmbedUnimplementedSkillServiceServer()
 }
 
@@ -112,6 +125,9 @@ func (UnimplementedSkillServiceServer) LoadBundle(context.Context, *LoadBundleRe
 }
 func (UnimplementedSkillServiceServer) ListSkills(context.Context, *ListSkillsRequest) (*ListSkillsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSkills not implemented")
+}
+func (UnimplementedSkillServiceServer) ExecuteSkill(context.Context, *ExecuteSkillRequest) (*ExecuteSkillResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExecuteSkill not implemented")
 }
 func (UnimplementedSkillServiceServer) mustEmbedUnimplementedSkillServiceServer() {}
 func (UnimplementedSkillServiceServer) testEmbeddedByValue()                      {}
@@ -206,6 +222,24 @@ func _SkillService_ListSkills_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SkillService_ExecuteSkill_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExecuteSkillRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SkillServiceServer).ExecuteSkill(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SkillService_ExecuteSkill_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SkillServiceServer).ExecuteSkill(ctx, req.(*ExecuteSkillRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SkillService_ServiceDesc is the grpc.ServiceDesc for SkillService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -228,6 +262,10 @@ var SkillService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListSkills",
 			Handler:    _SkillService_ListSkills_Handler,
+		},
+		{
+			MethodName: "ExecuteSkill",
+			Handler:    _SkillService_ExecuteSkill_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -545,6 +545,150 @@ func (x *ListSkillsResponse) GetSkills() []*SkillInfo {
 	return nil
 }
 
+type ExecuteSkillRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	TenantId       string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	VerticalId     string                 `protobuf:"bytes,2,opt,name=vertical_id,json=verticalId,proto3" json:"vertical_id,omitempty"`
+	SkillName      string                 `protobuf:"bytes,3,opt,name=skill_name,json=skillName,proto3" json:"skill_name,omitempty"`
+	InputJson      []byte                 `protobuf:"bytes,4,opt,name=input_json,json=inputJson,proto3" json:"input_json,omitempty"`
+	SecretRefs     []string               `protobuf:"bytes,5,rep,name=secret_refs,json=secretRefs,proto3" json:"secret_refs,omitempty"`
+	IdempotencyKey string                 `protobuf:"bytes,6,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ExecuteSkillRequest) Reset() {
+	*x = ExecuteSkillRequest{}
+	mi := &file_vraxter_v1_skill_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecuteSkillRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecuteSkillRequest) ProtoMessage() {}
+
+func (x *ExecuteSkillRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_vraxter_v1_skill_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecuteSkillRequest.ProtoReflect.Descriptor instead.
+func (*ExecuteSkillRequest) Descriptor() ([]byte, []int) {
+	return file_vraxter_v1_skill_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ExecuteSkillRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ExecuteSkillRequest) GetVerticalId() string {
+	if x != nil {
+		return x.VerticalId
+	}
+	return ""
+}
+
+func (x *ExecuteSkillRequest) GetSkillName() string {
+	if x != nil {
+		return x.SkillName
+	}
+	return ""
+}
+
+func (x *ExecuteSkillRequest) GetInputJson() []byte {
+	if x != nil {
+		return x.InputJson
+	}
+	return nil
+}
+
+func (x *ExecuteSkillRequest) GetSecretRefs() []string {
+	if x != nil {
+		return x.SecretRefs
+	}
+	return nil
+}
+
+func (x *ExecuteSkillRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+type ExecuteSkillResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ObjectiveId   string                 `protobuf:"bytes,1,opt,name=objective_id,json=objectiveId,proto3" json:"objective_id,omitempty"`
+	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	ResultJson    []byte                 `protobuf:"bytes,3,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExecuteSkillResponse) Reset() {
+	*x = ExecuteSkillResponse{}
+	mi := &file_vraxter_v1_skill_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecuteSkillResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecuteSkillResponse) ProtoMessage() {}
+
+func (x *ExecuteSkillResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_vraxter_v1_skill_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecuteSkillResponse.ProtoReflect.Descriptor instead.
+func (*ExecuteSkillResponse) Descriptor() ([]byte, []int) {
+	return file_vraxter_v1_skill_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ExecuteSkillResponse) GetObjectiveId() string {
+	if x != nil {
+		return x.ObjectiveId
+	}
+	return ""
+}
+
+func (x *ExecuteSkillResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *ExecuteSkillResponse) GetResultJson() []byte {
+	if x != nil {
+		return x.ResultJson
+	}
+	return nil
+}
+
 var File_vraxter_v1_skill_proto protoreflect.FileDescriptor
 
 const file_vraxter_v1_skill_proto_rawDesc = "" +
@@ -593,14 +737,31 @@ const file_vraxter_v1_skill_proto_rawDesc = "" +
 	"\vvertical_id\x18\x02 \x01(\tR\n" +
 	"verticalId\"C\n" +
 	"\x12ListSkillsResponse\x12-\n" +
-	"\x06skills\x18\x01 \x03(\v2\x15.vraxter.v1.SkillInfoR\x06skills2\xcb\x02\n" +
+	"\x06skills\x18\x01 \x03(\v2\x15.vraxter.v1.SkillInfoR\x06skills\"\xdb\x01\n" +
+	"\x13ExecuteSkillRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1f\n" +
+	"\vvertical_id\x18\x02 \x01(\tR\n" +
+	"verticalId\x12\x1d\n" +
+	"\n" +
+	"skill_name\x18\x03 \x01(\tR\tskillName\x12\x1d\n" +
+	"\n" +
+	"input_json\x18\x04 \x01(\fR\tinputJson\x12\x1f\n" +
+	"\vsecret_refs\x18\x05 \x03(\tR\n" +
+	"secretRefs\x12'\n" +
+	"\x0fidempotency_key\x18\x06 \x01(\tR\x0eidempotencyKey\"r\n" +
+	"\x14ExecuteSkillResponse\x12!\n" +
+	"\fobjective_id\x18\x01 \x01(\tR\vobjectiveId\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1f\n" +
+	"\vresult_json\x18\x03 \x01(\fR\n" +
+	"resultJson2\x9e\x03\n" +
 	"\fSkillService\x12Q\n" +
 	"\fInspectSkill\x12\x1f.vraxter.v1.InspectSkillRequest\x1a .vraxter.v1.InspectSkillResponse\x12N\n" +
 	"\vVerifySkill\x12\x1e.vraxter.v1.VerifySkillRequest\x1a\x1f.vraxter.v1.VerifySkillResponse\x12K\n" +
 	"\n" +
 	"LoadBundle\x12\x1d.vraxter.v1.LoadBundleRequest\x1a\x1e.vraxter.v1.LoadBundleResponse\x12K\n" +
 	"\n" +
-	"ListSkills\x12\x1d.vraxter.v1.ListSkillsRequest\x1a\x1e.vraxter.v1.ListSkillsResponseB.Z,github.com/vraxter/core/pkg/api/v1;vraxterv1b\x06proto3"
+	"ListSkills\x12\x1d.vraxter.v1.ListSkillsRequest\x1a\x1e.vraxter.v1.ListSkillsResponse\x12Q\n" +
+	"\fExecuteSkill\x12\x1f.vraxter.v1.ExecuteSkillRequest\x1a .vraxter.v1.ExecuteSkillResponseB.Z,github.com/vraxter/core/pkg/api/v1;vraxterv1b\x06proto3"
 
 var (
 	file_vraxter_v1_skill_proto_rawDescOnce sync.Once
@@ -614,7 +775,7 @@ func file_vraxter_v1_skill_proto_rawDescGZIP() []byte {
 	return file_vraxter_v1_skill_proto_rawDescData
 }
 
-var file_vraxter_v1_skill_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_vraxter_v1_skill_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_vraxter_v1_skill_proto_goTypes = []any{
 	(*SkillInfo)(nil),            // 0: vraxter.v1.SkillInfo
 	(*InspectSkillRequest)(nil),  // 1: vraxter.v1.InspectSkillRequest
@@ -625,24 +786,28 @@ var file_vraxter_v1_skill_proto_goTypes = []any{
 	(*LoadBundleResponse)(nil),   // 6: vraxter.v1.LoadBundleResponse
 	(*ListSkillsRequest)(nil),    // 7: vraxter.v1.ListSkillsRequest
 	(*ListSkillsResponse)(nil),   // 8: vraxter.v1.ListSkillsResponse
+	(*ExecuteSkillRequest)(nil),  // 9: vraxter.v1.ExecuteSkillRequest
+	(*ExecuteSkillResponse)(nil), // 10: vraxter.v1.ExecuteSkillResponse
 }
 var file_vraxter_v1_skill_proto_depIdxs = []int32{
-	0, // 0: vraxter.v1.InspectSkillResponse.skill:type_name -> vraxter.v1.SkillInfo
-	0, // 1: vraxter.v1.LoadBundleResponse.skill:type_name -> vraxter.v1.SkillInfo
-	0, // 2: vraxter.v1.ListSkillsResponse.skills:type_name -> vraxter.v1.SkillInfo
-	1, // 3: vraxter.v1.SkillService.InspectSkill:input_type -> vraxter.v1.InspectSkillRequest
-	3, // 4: vraxter.v1.SkillService.VerifySkill:input_type -> vraxter.v1.VerifySkillRequest
-	5, // 5: vraxter.v1.SkillService.LoadBundle:input_type -> vraxter.v1.LoadBundleRequest
-	7, // 6: vraxter.v1.SkillService.ListSkills:input_type -> vraxter.v1.ListSkillsRequest
-	2, // 7: vraxter.v1.SkillService.InspectSkill:output_type -> vraxter.v1.InspectSkillResponse
-	4, // 8: vraxter.v1.SkillService.VerifySkill:output_type -> vraxter.v1.VerifySkillResponse
-	6, // 9: vraxter.v1.SkillService.LoadBundle:output_type -> vraxter.v1.LoadBundleResponse
-	8, // 10: vraxter.v1.SkillService.ListSkills:output_type -> vraxter.v1.ListSkillsResponse
-	7, // [7:11] is the sub-list for method output_type
-	3, // [3:7] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	0,  // 0: vraxter.v1.InspectSkillResponse.skill:type_name -> vraxter.v1.SkillInfo
+	0,  // 1: vraxter.v1.LoadBundleResponse.skill:type_name -> vraxter.v1.SkillInfo
+	0,  // 2: vraxter.v1.ListSkillsResponse.skills:type_name -> vraxter.v1.SkillInfo
+	1,  // 3: vraxter.v1.SkillService.InspectSkill:input_type -> vraxter.v1.InspectSkillRequest
+	3,  // 4: vraxter.v1.SkillService.VerifySkill:input_type -> vraxter.v1.VerifySkillRequest
+	5,  // 5: vraxter.v1.SkillService.LoadBundle:input_type -> vraxter.v1.LoadBundleRequest
+	7,  // 6: vraxter.v1.SkillService.ListSkills:input_type -> vraxter.v1.ListSkillsRequest
+	9,  // 7: vraxter.v1.SkillService.ExecuteSkill:input_type -> vraxter.v1.ExecuteSkillRequest
+	2,  // 8: vraxter.v1.SkillService.InspectSkill:output_type -> vraxter.v1.InspectSkillResponse
+	4,  // 9: vraxter.v1.SkillService.VerifySkill:output_type -> vraxter.v1.VerifySkillResponse
+	6,  // 10: vraxter.v1.SkillService.LoadBundle:output_type -> vraxter.v1.LoadBundleResponse
+	8,  // 11: vraxter.v1.SkillService.ListSkills:output_type -> vraxter.v1.ListSkillsResponse
+	10, // 12: vraxter.v1.SkillService.ExecuteSkill:output_type -> vraxter.v1.ExecuteSkillResponse
+	8,  // [8:13] is the sub-list for method output_type
+	3,  // [3:8] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_vraxter_v1_skill_proto_init() }
@@ -656,7 +821,7 @@ func file_vraxter_v1_skill_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_vraxter_v1_skill_proto_rawDesc), len(file_vraxter_v1_skill_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

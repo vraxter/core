@@ -90,6 +90,16 @@ const (
 	ErrBackupInconsistent     sentinelError = "vraxter: backup snapshot failed dual-sink consistency verification"
 	ErrRestoreInvalidated     sentinelError = "vraxter: approval invalidated by backup restore"
 	ErrAOTCacheTampered       sentinelError = "vraxter: WASM AOT cache MAC verification failed"
+
+	// P1 objective, workflow DAG, capability, evaluation, and evidence errors.
+	ErrObjectiveNotFound  sentinelError = "vraxter: objective not found"
+	ErrWorkflowInvalid    sentinelError = "vraxter: invalid workflow DAG"
+	ErrMappingFailed      sentinelError = "vraxter: workflow field mapping failed"
+	ErrContractViolation  sentinelError = "vraxter: workflow node input contract violation"
+	ErrCapabilityNotFound sentinelError = "vraxter: capability not found"
+	ErrBudgetExceeded     sentinelError = "vraxter: objective budget or deadline exceeded"
+	ErrEvaluationFailed   sentinelError = "vraxter: objective acceptance criteria not satisfied"
+	ErrEvidenceInvalid    sentinelError = "vraxter: evidence bundle signature or integrity invalid"
 )
 
 // KernelError attaches structured operation context to a sentinel error while

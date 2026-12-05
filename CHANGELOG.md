@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.4.0] - 2026-12-05
+
+**Phase P1 — Objective Execution Platform (Hito 2 — Objective Engine)**: persistent multi-step Objective/PlanVersion/WorkflowNode execution engine, deterministic DAG workflow execution with typed mappings and pure CEL conditions, separated `CapabilityRegistry` and interchangeable Planners, pure operational Evaluator with bounded immutable replanning, unified single-route `SkillService.ExecuteSkill`, and offline-verifiable signed `EvidenceBundle`s.
+
+### Added
+
+- **Persistent Objective, PlanVersion & WorkflowNode State (`pkg/kernel/objective.go`, `pkg/kernel/evidence.go`, `internal/storage/objective_store.go`, `workflow_node_store.go`, SQLite migration v7):**
+  - Distinct state machines for `Objective` (`created..completed/failed/aborted/paused_hitl`), immutable `PlanVersion` (`Plan v1..vN` with `parent_plan_hash` & `plan_hash`), and `WorkflowNodeRecord` linked directly to 4-state `operations`.
+  - Boot-time recovery marks interrupted `running` workflow nodes as `indeterminate` so they never auto-retry without explicit operator reconciliation.
+- **Deterministic DAG Engine, Typed Mappings & Pure CEL (`internal/workflow/`):**
+  - Static Kahn topological validation rejecting cycles and non-ancestor mappings (`ValidateDAG`), explicit typed `FieldMapping` resolution with offline JSON Schema Draft-07 validation *before* `PolicyGate`, and pure cost-bounded CEL (`cel.CostLimit`) `when` conditions.
+- **Separated `CapabilityRegistry` & Planners (`internal/capability/`, `internal/planner/`):**
+  - `CapabilityRegistry` projects discoverable `CapabilityMetadata` (trust-tier preference, aliases, schemas, idempotency contracts) decoupled from low-level `SkillRegistry`.
+  - Interchangeable `DeterministicPlanner` (zero LLM required) and optional `CognitivePlanner` that only propose DAGs and never execute or authorize actions.
+- **Operational Evaluator, Safe Recovery & Bounded Replanning (`internal/objective/`):**
+  - Pure side-effect-free `Evaluate` strictly separating Workflow completion from Objective completion against `AcceptanceCriteria` and post-action read-only verifier nodes.
+  - Strict auto-retry gate unconditionally blocked whenever `external_effect_state == unknown` (even if `retry_safe=true`), plus bounded immutable replanning (`Plan v1 -> Plan v2`).
+- **Unified Single-Route Direct Execution & Signed Evidence Bundles (`pkg/runtime/objectives.go`, `api/proto/vraxter/v1/objective.proto`, `skill.proto`):**
+  - `SkillService.ExecuteSkill` routes direct single-skill execution through a trivial 1-node `Objective` + `Plan v1` on the exact same `PolicyGate` / HITL / `Audit-Before-Act` / `OperationStore` / WASM Sandbox pipeline.
+  - `ObjectiveService` (`CreateObjective`, `GetObjective`, `ListObjectives`, `ResumeObjective`, `AbortObjective`, `ExportEvidence`, `ListCapabilities`) — 100% backward-compatible (`buf lint` + `buf breaking` verified).
+  - Signed `EvidenceBundle` (`assurance_level: "local_host_key"`, Ed25519 + RFC 8785 JCS + node SHA-256 bindings) emitted for `completed`, `failed`, `aborted`, and interrupted Objectives, plus standalone offline `runtime.VerifyEvidenceBundle`.
+
+---
+
 ## [1.3.1] - 2026-12-05
 
 ### Fixed

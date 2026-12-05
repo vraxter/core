@@ -205,3 +205,35 @@ func (a *kernelTransportAdapter) PromoteSessionToPlaybook(ctx context.Context, p
 func (a *kernelTransportAdapter) SearchPlaybooks(ctx context.Context, tenantID, verticalID, query string, limit int) ([]kernel.Playbook, error) {
 	return a.k.SearchPlaybooks(ctx, tenantID, verticalID, query, limit)
 }
+
+func (a *kernelTransportAdapter) ExecuteSkill(ctx context.Context, req kernel.ExecuteSkillRequest) (kernel.ObjectiveRunResult, error) {
+	return a.k.ExecuteSkill(ctx, req)
+}
+
+func (a *kernelTransportAdapter) CreateObjective(ctx context.Context, req kernel.CreateObjectiveRequest) (kernel.ObjectiveRunResult, error) {
+	return a.k.CreateObjective(ctx, req)
+}
+
+func (a *kernelTransportAdapter) GetObjective(ctx context.Context, p kernel.Principal, objectiveID string) (kernel.ObjectiveRunResult, error) {
+	return a.k.GetObjective(ctx, p, objectiveID)
+}
+
+func (a *kernelTransportAdapter) ListObjectives(ctx context.Context, p kernel.Principal, status kernel.ObjectiveStatus, limit int) ([]kernel.Objective, error) {
+	return a.k.ListObjectives(ctx, p, status, limit)
+}
+
+func (a *kernelTransportAdapter) ResumeObjective(ctx context.Context, p kernel.Principal, objectiveID string) (kernel.ObjectiveRunResult, error) {
+	return a.k.ResumeObjective(ctx, p, objectiveID)
+}
+
+func (a *kernelTransportAdapter) AbortObjective(ctx context.Context, p kernel.Principal, objectiveID, reason string) (kernel.ObjectiveRunResult, error) {
+	return a.k.AbortObjective(ctx, p, objectiveID, reason)
+}
+
+func (a *kernelTransportAdapter) ExportEvidenceBundle(ctx context.Context, p kernel.Principal, objectiveID string) (kernel.EvidenceBundle, error) {
+	return a.k.ExportEvidenceBundle(ctx, p, objectiveID)
+}
+
+func (a *kernelTransportAdapter) ListCapabilities(ctx context.Context, tenantID, verticalID string) ([]kernel.CapabilityMetadata, error) {
+	return a.k.ListCapabilities(ctx, tenantID, verticalID)
+}

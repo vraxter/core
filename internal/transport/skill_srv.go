@@ -78,6 +78,35 @@ func (s *skillService) ListSkills(ctx context.Context, req *vraxterv1.ListSkills
 	return &vraxterv1.ListSkillsResponse{Skills: out}, nil
 }
 
+func (s *skillService) ExecuteSkill(ctx context.Context, req *vraxterv1.ExecuteSkillRequest) (*vraxterv1.ExecuteSkillResponse, error) {
+	if req.GetSkillName() == "" {
+		return nil, status.Error(codes.InvalidArgument, "skill_name is required")
+	}
+	id, tenant, vertical, err := authorizeScope(ctx, s.backend, "/vraxter.v1.SkillService/ExecuteSkill", req.GetTenantId(), req.GetVerticalId())
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.backend.ExecuteSkill(ctx, kernel.ExecuteSkillRequest{
+		Principal:      scopedPrincipal(id, tenant, vertical),
+		SkillName:      req.GetSkillName(),
+		Input:          json.RawMessage(req.GetInputJson()),
+		SecretRefs:     req.GetSecretRefs(),
+		IdempotencyKey: req.GetIdempotencyKey(),
+	})
+	if err != nil {
+		return nil, mapKernelError(err)
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "marshal execute result failed")
+	}
+	return &vraxterv1.ExecuteSkillResponse{
+		ObjectiveId: res.Objective.ObjectiveID,
+		Status:      string(res.Objective.Status),
+		ResultJson:  raw,
+	}, nil
+}
+
 func decodeSkillBundle(rawManifest, wasmBytes []byte, expectedTenant, expectedVertical string) (kernel.SkillBundle, error) {
 	if len(rawManifest) == 0 || len(wasmBytes) == 0 {
 		return kernel.SkillBundle{}, kernel.WrapError(kernel.ErrInvalidInput, "decodeSkillBundle", "manifest_json and wasm_bytes are required")

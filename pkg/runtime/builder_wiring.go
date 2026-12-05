@@ -50,6 +50,7 @@ type persistenceBundle struct {
 	secretStore    *storage.SecretStore
 	approvalStore  *storage.ApprovalStore
 	operationStore *storage.OperationStore
+	objectiveStore *storage.ObjectiveStore
 	sessionStore   *storage.SessionStore
 	planStore      *storage.PlanStore
 	topologyStore  *storage.TopologyStore
@@ -57,6 +58,7 @@ type persistenceBundle struct {
 	rbacLookup     *dynamicRBACLookup
 	redactor       *audit.Redactor
 	ledger         *audit.Ledger
+	auditSignKey   ed25519.PrivateKey
 }
 
 func (b *Builder) resolveConfig() (config.VerticalConfig, error) {
@@ -187,6 +189,8 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 		}
 		auditPriv = append(ed25519.PrivateKey(nil), b.opts.auditSigningKey...)
 	}
+	auditSignCopy := append(ed25519.PrivateKey(nil), auditPriv...)
+	*cleanups = append(*cleanups, func() { crypto.Zeroize(auditSignCopy) })
 	ledger, err := audit.NewLedger(ctx, db, jsonlSink, auditPriv, redactor)
 	crypto.Zeroize(auditPriv)
 	if err != nil {
@@ -226,6 +230,7 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 	if err != nil {
 		return persistenceBundle{}, err
 	}
+	objectiveStore := storage.NewObjectiveStore(db, fieldCipher)
 
 	return persistenceBundle{
 		db:             db,
@@ -234,6 +239,7 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 		secretStore:    secretStore,
 		approvalStore:  approvalStore,
 		operationStore: operationStore,
+		objectiveStore: objectiveStore,
 		sessionStore:   sessionStore,
 		planStore:      planStore,
 		topologyStore:  topologyStore,
@@ -241,6 +247,7 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 		rbacLookup:     rbacLookup,
 		redactor:       redactor,
 		ledger:         ledger,
+		auditSignKey:   auditSignCopy,
 	}, nil
 }
 
