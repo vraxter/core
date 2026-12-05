@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.0] - 2026-12-05
+
+**Phase P3 — Validation & Production Readiness (Hito 4 — Validated Platform)**: reproducible 3-profile benchmark suite (`Micro`, `Load`, `End-to-End`), sustained mixed-workload soak harness with `pprof` snapshots, compile-time-gated `-tags=chaos` deterministic failpoints with 10 Chaos & Recovery scenarios, expanded 7-surface fuzzing (`FuzzMTLSAndProtoParsing`), and native 4-platform validation workflow (`linux/amd64`, `windows/amd64`, `linux/arm64`, `darwin/arm64`).
+
+### Added
+
+- **3-Profile Benchmark Suite (`test/bench/benchmarks_test.go`):** Microbenchmarks (cold/warm AOT startup, Ed25519 `SignedApproval`, direct WASM skill, `AuditLedger` verification, gRPC UDS), multi-core concurrent load benchmark, and full multi-node deterministic DAG + signed `EvidenceBundle` end-to-end benchmark with p50/p95 reporting.
+- **Soak Test Harness (`test/soak/soak_test.go`):** Configurable duration (`-soak.duration=72h`/`168h`) sustained mixed-workload soak runner exercising direct skills, DAG workflows, policy denials, personal-Ed25519 four-eyes HITL approvals, `audit.jsonl` rotations, WORM anchoring, periodic ledger verification, and automatic `pprof` heap snapshots.
+- **Deterministic Chaos Failpoints & 10 Recovery Scenarios (`internal/chaos/`, `internal/objective/node_exec.go`, `test/chaos/chaos_recovery_test.go`):** Build-tag-gated (`//go:build chaos`) failpoints strictly excluded from production binaries (verified zero symbols via `go tool nm`), validating all 10 crash/corruption/full-disk/transport-drop/restore-anti-replay recovery invariants.
+- **gRPC & mTLS Fuzz Target & 4-Platform Validation Workflow (`internal/transport/fuzz_test.go`, `.github/workflows/nightly-validation.yml`):** Added `FuzzMTLSAndProtoParsing` and native 4-platform CI validation across `ubuntu-latest`, `windows-latest`, `ubuntu-24.04-arm`, and `macos-14`.
+
+---
+
 ## [1.5.0] - 2026-12-05
 
 **Phase P2 — Productization & Administration (Hito 3 — Operational Product)**: separated administrative roles, offline-signed configuration proposals (`Prepare -> Sign Offline -> Apply`), versioned canonical `config history/diff/rollback`, real persistent revocation with active stream termination, personal Ed25519 signed approvals (`vraxter.approval.v1`), secret-free `.vxvert` vertical packages with semantic capability compatibility checks, zero-phone-home offline licensing with honest 3-level clock handling, external WORM ledger anchoring with fork/truncation detection, and low-cardinality Prometheus/health observability.

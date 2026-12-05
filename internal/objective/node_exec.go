@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/vraxter/core/internal/chaos"
 	"github.com/vraxter/core/internal/policy"
 	"github.com/vraxter/core/internal/workflow"
 	"github.com/vraxter/core/pkg/kernel"
@@ -202,6 +203,11 @@ func (e *Engine) runAuthorizedNode(
 		CreatedAt:            now,
 		UpdatedAt:            now,
 	}
+	if err := chaos.Hit("before_action_intent"); err != nil {
+		rec.Status = kernel.NodeFailed
+		rec.Error = err.Error()
+		return
+	}
 	if e.deps.OpStore != nil {
 		if err := e.deps.OpStore.Create(ctx, opRec); err != nil {
 			rec.Status = kernel.NodeFailed
@@ -244,8 +250,18 @@ func (e *Engine) runAuthorizedNode(
 	if e.deps.OpStore != nil {
 		_ = e.deps.OpStore.Update(ctx, opRec)
 	}
+	if err := chaos.Hit("after_action_intent_before_exec"); err != nil {
+		rec.Status = kernel.NodeFailed
+		rec.Error = err.Error()
+		return
+	}
 
 	res, execErr := e.deps.Executor.Execute(ctx, decision, proposal)
+	if err := chaos.Hit("after_external_effect_before_outcome"); err != nil {
+		rec.Status = kernel.NodeIndeterminate
+		rec.Error = err.Error()
+		return
+	}
 	doneAt := e.deps.Clock().UTC()
 	rec.CompletedAt = &doneAt
 	rec.UpdatedAt = doneAt
@@ -296,6 +312,9 @@ func (e *Engine) runAuthorizedNode(
 	opRec.UpdatedAt = doneAt
 	if e.deps.OpStore != nil {
 		_ = e.deps.OpStore.Update(ctx, opRec)
+	}
+	if err := chaos.Hit("during_persistence"); err != nil {
+		return
 	}
 	_ = e.deps.Store.UpsertWorkflowNode(ctx, *rec)
 	_, _ = e.deps.Ledger.Append(ctx, kernel.AuditEntryInput{

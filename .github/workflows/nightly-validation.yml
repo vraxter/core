@@ -1,0 +1,91 @@
+name: P3 Validation Matrix (4-Platform, Chaos, Benchmarks, Fuzz)
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platform-matrix:
+    name: Native Platform Matrix (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Run Native Core & WASM Tests (CGO_ENABLED=0)
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          go version
+          go test -count=1 ./pkg/kernel ./pkg/config ./pkg/runtime ./internal/sandbox ./internal/policy ./internal/transport ./internal/workflow
+
+      - name: Run Chaos & Recovery Suite (-tags=chaos)
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          go test -tags=chaos -v -count=1 ./test/chaos
+
+      - name: Verify Zero Chaos Failpoint Symbols in Production Binary
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          go build -o vraxterd-prod-check ./cmd/vraxterd
+          if go tool nm vraxterd-prod-check | grep -E 'ArmCrash|ArmError|ErrChaosCrash'; then
+            echo "ERROR: Chaos failpoint symbol leaked into production binary!"
+            exit 1
+          fi
+          rm -f vraxterd-prod-check
+
+  benchmarks-and-fuzz:
+    name: Benchmarks Regression & Continuous Fuzzing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: Run 3-Profile Benchmarks
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -run='^$' -bench=. -benchmem -benchtime=1s ./test/bench
+
+      - name: Run Accelerated Soak Test (10s CI gate)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -v -count=1 ./test/soak -run TestP3_SoakSustainedMixedWorkload -soak.duration=10s -soak.workers=4
+
+      - name: Continuous Fuzzing (6 Core Surfaces, 10s each)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          go test -fuzz=^FuzzFuelRewrite$ -fuzztime=10s ./internal/sandbox
+          go test -fuzz=^FuzzWASMCheck$ -fuzztime=10s ./internal/sandbox
+          go test -fuzz=^FuzzCanonicalJCS$ -fuzztime=10s ./internal/crypto
+          go test -fuzz=^FuzzDecodeYAMLStrict$ -fuzztime=10s ./pkg/config
+          go test -fuzz=^FuzzNetShieldTarget$ -fuzztime=10s ./internal/netshield
+          go test -fuzz=^FuzzMTLSAndProtoParsing$ -fuzztime=10s ./internal/transport
