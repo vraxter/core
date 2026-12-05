@@ -107,6 +107,14 @@ const (
 	ErrLicenseInvalid           sentinelError = "vraxter: offline license signature or format invalid"
 	ErrVerticalIncompatible     sentinelError = "vraxter: vertical package incompatible or contains forbidden secrets"
 	ErrAnchorForkDetected       sentinelError = "vraxter: external ledger anchor detected chain fork or truncation"
+
+	// P4 federation, delegation, distributed coordination, enterprise IAM, and OT sidecar errors.
+	ErrDelegationInvalid       sentinelError = "vraxter: delegation token signature or structure invalid"
+	ErrDelegationEscalation    sentinelError = "vraxter: delegation attempted to escalate permissions beyond parent bounds"
+	ErrDelegationDepthExceeded sentinelError = "vraxter: delegation chain exceeded max_delegation_depth"
+	ErrLeaseFenced             sentinelError = "vraxter: shared-resource mutation rejected due to stale fencing token"
+	ErrIdPUnavailable          sentinelError = "vraxter: external identity provider unavailable (fail-closed)"
+	ErrSidecarFailSafe         sentinelError = "vraxter: isolated OT sidecar entered fail-safe state"
 )
 
 // KernelError attaches structured operation context to a sentinel error while

@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.7.0] - 2026-12-05
+
+**Phase P4 — Ecosystem & Expansion (Hito 5 — Expandable Ecosystem)**: multi-node verifiable attenuated delegation with signed receipts (`vraxter.delegation.v1` / `vraxter.receipt.v1`), provider-agnostic node identity (local Ed25519 + SPIFFE), optional distributed coordination with monotonic fencing tokens & differentiated partition consistency, and Enterprise IAM (OIDC/SAML/LDAP abstraction + multi-org hierarchy + autonomous local operation & audited break-glass during IdP outages).
+
+### Added
+
+- **Verifiable Cross-Node Delegation & Receipts (`pkg/kernel/p4_federation.go`, `internal/federation/delegation.go`, `pkg/runtime/p4_federation.go`):**
+  - Strictly attenuated `DelegationToken` chains (`max_delegation_depth`, monotonic subsetting of capabilities, targets, action kinds, read-only, budget, timeout, fuel, network modes, secret refs, and expiry) failing closed with `ErrDelegationEscalation` / `ErrDelegationDepthExceeded`.
+  - Receiving nodes always re-evaluate local `PolicyGate` + local HITL + local revocations and emit Ed25519-signed `DelegationReceipt`s (`vraxter.receipt.v1`) carrying `plan_hash`, `policy_hash`, `output_sha256`, `correlation_id`, and observability `trace_id`.
+- **Optional Distributed Coordination & Monotonic Fencing (`internal/federation/coordination.go`):**
+  - `LeaseCoordinator` + target-side `FencingGuard` protecting shared-resource mutations with strictly monotonic `FencingToken`s (rejecting stale partitioned lease holders with `ErrLeaseFenced`) while keeping local autonomous operations 100% available during partitions.
+- **Enterprise IAM & Multi-Organization Hierarchy (`internal/iam/enterprise_iam.go`):**
+  - Decoupled `IdentityProvider` abstraction + signed EdDSA `OIDCProvider` mapping external claims to local RBAC principals & `OrganizationScope` (`logical` vs `cryptographic` isolation).
+  - Explicit fail-closed IdP outage behavior (`ErrIdPUnavailable` on new IdP logins, zero impact on autonomous local operations, plus offline-signed emergency `BreakGlassChallenge` audited with `AUDIT_IAM_BREAK_GLASS`).
+
+---
+
 ## [1.6.1] - 2026-12-05
 
 ### Fixed
