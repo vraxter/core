@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.3.1] - 2026-12-05
+
+### Fixed
+
+- **Backward-Compatible Hub Skill Signatures (`pkg/kernel/skill.go`):** Marked `SkillManifest.Idempotency` and `SkillInfo.Idempotency` with `json:"idempotency,omitzero"` so zero-value `IdempotencyContract` is omitted from RFC 8785 JCS `CanonicalManifestSigningBytes`, preserving 100% Ed25519 signature compatibility with existing v1.0.0 Vraxter Hub skill bundles.
+
+---
+
 ## [1.3.0] - 2026-12-05
 
 **Phase P0 — Reliable Kernel (Hito 1)**: crash-safe 4-state operation lifecycle, governance profiles with double-lock floor and 3-hash provenance, consistent quiesced backup/restore with external monotonic generation and active approval/plan invalidation, authenticated Wazero AOT compilation cache, fuzzing suite, and signed supply-chain releases.

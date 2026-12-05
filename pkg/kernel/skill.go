@@ -77,7 +77,7 @@ type SkillManifest struct {
 	Network        NetworkPolicy       `json:"network"`
 	SecretRefs     []SecretBinding     `json:"secret_refs,omitempty"`
 	AllowedImports []string            `json:"allowed_imports,omitempty"`
-	Idempotency    IdempotencyContract `json:"idempotency,omitempty"`
+	Idempotency    IdempotencyContract `json:"idempotency,omitzero"`
 }
 
 // Normalize canonicalizes TenantID and identifier whitespace.
@@ -108,7 +108,7 @@ type SkillInfo struct {
 	InputSchema json.RawMessage `json:"input_schema,omitempty"`
 	SecretRefs  []string        `json:"secret_refs,omitempty"`
 	Limits      ResourceLimits      `json:"limits"`
-	Idempotency IdempotencyContract `json:"idempotency,omitempty"`
+	Idempotency IdempotencyContract `json:"idempotency,omitzero"`
 	LoadedAt    time.Time           `json:"loaded_at"`
 }
 
