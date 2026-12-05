@@ -49,9 +49,11 @@ type persistenceBundle struct {
 	fieldCipher    *storage.FieldCipher
 	secretStore    *storage.SecretStore
 	approvalStore  *storage.ApprovalStore
-	operationStore *storage.OperationStore
-	objectiveStore *storage.ObjectiveStore
-	sessionStore   *storage.SessionStore
+	operationStore     *storage.OperationStore
+	objectiveStore     *storage.ObjectiveStore
+	revocationStore    *storage.RevocationStore
+	configHistoryStore *storage.ConfigHistoryStore
+	sessionStore       *storage.SessionStore
 	planStore      *storage.PlanStore
 	topologyStore  *storage.TopologyStore
 	playbookStore  *storage.PlaybookStore
@@ -231,16 +233,20 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 		return persistenceBundle{}, err
 	}
 	objectiveStore := storage.NewObjectiveStore(db, fieldCipher)
+	revocationStore := storage.NewRevocationStore(db)
+	configHistoryStore := storage.NewConfigHistoryStore(db, fieldCipher)
 
 	return persistenceBundle{
-		db:             db,
-		keyRing:        keyRing,
-		fieldCipher:    fieldCipher,
-		secretStore:    secretStore,
-		approvalStore:  approvalStore,
-		operationStore: operationStore,
-		objectiveStore: objectiveStore,
-		sessionStore:   sessionStore,
+		db:                 db,
+		keyRing:            keyRing,
+		fieldCipher:        fieldCipher,
+		secretStore:        secretStore,
+		approvalStore:      approvalStore,
+		operationStore:     operationStore,
+		objectiveStore:     objectiveStore,
+		revocationStore:    revocationStore,
+		configHistoryStore: configHistoryStore,
+		sessionStore:       sessionStore,
 		planStore:      planStore,
 		topologyStore:  topologyStore,
 		playbookStore:  playbookStore,

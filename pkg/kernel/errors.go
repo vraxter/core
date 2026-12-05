@@ -100,6 +100,13 @@ const (
 	ErrBudgetExceeded     sentinelError = "vraxter: objective budget or deadline exceeded"
 	ErrEvaluationFailed   sentinelError = "vraxter: objective acceptance criteria not satisfied"
 	ErrEvidenceInvalid    sentinelError = "vraxter: evidence bundle signature or integrity invalid"
+
+	// P2 administration, revocation, signed approval, vertical, license, and anchoring errors.
+	ErrRevoked                  sentinelError = "vraxter: principal, certificate, or key has been revoked"
+	ErrApprovalSignatureInvalid sentinelError = "vraxter: personal Ed25519 approval signature invalid"
+	ErrLicenseInvalid           sentinelError = "vraxter: offline license signature or format invalid"
+	ErrVerticalIncompatible     sentinelError = "vraxter: vertical package incompatible or contains forbidden secrets"
+	ErrAnchorForkDetected       sentinelError = "vraxter: external ledger anchor detected chain fork or truncation"
 )
 
 // KernelError attaches structured operation context to a sentinel error while

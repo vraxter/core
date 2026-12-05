@@ -22,6 +22,7 @@ type PeerIdentity struct {
 	GID            uint32
 	PID            int32
 	WindowsSID     string
+	CertSerial     string
 }
 
 // CanAccessTenant reports whether the caller is authorized for tenantID.

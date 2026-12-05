@@ -15,6 +15,7 @@ import (
 	"github.com/vraxter/core/internal/crypto"
 	"github.com/vraxter/core/internal/llm"
 	"github.com/vraxter/core/internal/objective"
+	"github.com/vraxter/core/internal/observability"
 	"github.com/vraxter/core/internal/ooda"
 	"github.com/vraxter/core/internal/planner"
 	"github.com/vraxter/core/internal/policy"
@@ -45,6 +46,14 @@ type Kernel struct {
 	secretStore          *storage.SecretStore
 	operationStore       *storage.OperationStore
 	objectiveStore       *storage.ObjectiveStore
+	revocationStore      *storage.RevocationStore
+	configHistoryStore   *storage.ConfigHistoryStore
+	metrics              *observability.MetricsRegistry
+	revokeHooksMu        sync.RWMutex
+	revokeHooks          []func(kind kernel.RevocationKind, subject string)
+	anchoredSeq          uint64
+	anchoredHeadSeq      uint64
+	lastAnchorHash       string
 	sessionStore         *storage.SessionStore
 	planStore            *storage.PlanStore
 	topologyStore        *storage.TopologyStore

@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.5.0] - 2026-12-05
+
+**Phase P2 — Productization & Administration (Hito 3 — Operational Product)**: separated administrative roles, offline-signed configuration proposals (`Prepare -> Sign Offline -> Apply`), versioned canonical `config history/diff/rollback`, real persistent revocation with active stream termination, personal Ed25519 signed approvals (`vraxter.approval.v1`), secret-free `.vxvert` vertical packages with semantic capability compatibility checks, zero-phone-home offline licensing with honest 3-level clock handling, external WORM ledger anchoring with fork/truncation detection, and low-cardinality Prometheus/health observability.
+
+### Added
+
+- **Separated Administrative Roles & `AdminService` (`pkg/kernel/tenant.go`, `pkg/kernel/p2_admin.go`, `api/proto/vraxter/v1/admin.proto`, `internal/transport/admin_srv.go`):**
+  - Distinct RBAC roles `identity_admin`, `policy_admin`, and `crypto_admin` (alongside compound `security_admin`) enforced across gRPC interceptors and `Kernel` APIs.
+  - Persistent SQLite v8 tables (`revocations`, `config_versions`, `clock_watermarks`, `ledger_anchors`).
+  - Real persistent revocation (`principal`, `cert_serial`, `public_key`, `session`) enforced in gRPC interceptors across daemon restarts and wired to active `TelemetryHub` stream termination.
+  - Offline-signed configuration workflow (`PrepareConfigProposal`, `SignConfigProposalOffline`, `ApplySignedConfigProposal`) keeping `config_admin.key` off production hosts, plus versioned canonical `ConfigHistory`, `ConfigDiff`, and audited `ConfigRollback`.
+- **Personal Ed25519 Signed Approvals (`internal/policy/signed_approval.go`, `api/proto/vraxter/v1/approval.proto`):**
+  - Canonical RFC 8785 JCS `SignedApprovalObject` (`domain_separator: "vraxter.approval.v1"`) bound strictly to `(approval_id, tenant_id, vertical_id, policy_hash, execution_context_hash, action_hash, nonce, expires_at, requested_by, approved_by)` and verified against approvers' enrolled `ApproverPubKeyHex`.
+- **`.vxvert` Vertical Packages (`internal/verticalpkg/vxvert.go`):**
+  - Ed25519-signed, secret-free vertical manifests (fail-closed rejection of embedded private keys/secrets), core semver bounds, and semantic capability compatibility checks (`RequiredReadOnly`, `MinVersion`, `InputSchemaDigest`).
+- **Offline Commercial Licensing (`internal/license/license.go`):**
+  - Zero phone-home Ed25519 verification with honest 3-level offline clock anomaly handling (`normal`, `minor_adjustment <=15m`, `anomaly_grace >15m`, `untrusted_expired`) and non-destructive commercial policy preserving authorized operations, data, and audit.
+- **External WORM Ledger Anchoring & Observability (`internal/anchor/anchor.go`, `internal/observability/obs.go`):**
+  - Signed append-only WORM `AnchorReceipt` verification detecting `node_generation` regressions, `seq` truncation, and hash forks fail-closed (`ErrAnchorForkDetected`), upgrading `ExportAnchoredEvidenceBundle` to `assurance_level: "externally_anchored"` with canonical re-signing.
+  - Strictly minimal `/healthz` & `/readyz` (zero internal detail leak) and low-cardinality Prometheus `/metrics` strictly rejecting `objective_id`, `session_id`, `principal_id`, and `approval_id` labels.
+
+---
+
 ## [1.4.1] - 2026-12-05
 
 ### Fixed

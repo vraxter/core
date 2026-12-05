@@ -35,7 +35,8 @@ const (
 	// audit.key Ed25519 key (protects integrity against external tampering and
 	// non-root actors; does not defend against full root compromise until P2
 	// external anchoring / HSM custody is configured).
-	AssuranceLocalHostKey EvidenceAssuranceLevel = "local_host_key"
+	AssuranceLocalHostKey       EvidenceAssuranceLevel = "local_host_key"
+	AssuranceExternallyAnchored EvidenceAssuranceLevel = "externally_anchored"
 )
 
 // EvidencePlanRecord captures an immutable PlanVersion inside an EvidenceBundle.

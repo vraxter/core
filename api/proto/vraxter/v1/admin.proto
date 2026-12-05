@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+package vraxter.v1;
+
+option go_package = "github.com/vraxter/core/pkg/api/v1;vraxterv1";
+
+service AdminService {
+  rpc Revoke(RevokeRequest) returns (RevokeResponse);
+  rpc ListRevocations(ListRevocationsRequest) returns (ListRevocationsResponse);
+  rpc ConfigHistory(ConfigHistoryRequest) returns (ConfigHistoryResponse);
+  rpc ConfigDiff(ConfigDiffRequest) returns (ConfigDiffResponse);
+  rpc ConfigRollback(ConfigRollbackRequest) returns (ConfigRollbackResponse);
+  rpc ApplySignedProposal(ApplySignedProposalRequest) returns (ApplySignedProposalResponse);
+}
+
+message RevokeRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string kind = 3;
+  string subject = 4;
+  string reason = 5;
+}
+
+message RevokeResponse {
+  bytes revocation_json = 1;
+}
+
+message ListRevocationsRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  string kind = 3;
+}
+
+message ListRevocationsResponse {
+  bytes revocations_json = 1;
+}
+
+message ConfigHistoryRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  int32 limit = 3;
+}
+
+message ConfigHistoryResponse {
+  bytes versions_json = 1;
+}
+
+message ConfigDiffRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  int32 from_version = 3;
+  int32 to_version = 4;
+}
+
+message ConfigDiffResponse {
+  bytes diffs_json = 1;
+}
+
+message ConfigRollbackRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  int32 target_version = 3;
+  string reason = 4;
+}
+
+message ConfigRollbackResponse {
+  bytes version_json = 1;
+}
+
+message ApplySignedProposalRequest {
+  string tenant_id = 1;
+  string vertical_id = 2;
+  bytes proposal_json = 3;
+  repeated string trusted_pubkey_hex = 4;
+}
+
+message ApplySignedProposalResponse {
+  bytes version_json = 1;
+}

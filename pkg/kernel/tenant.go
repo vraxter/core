@@ -17,12 +17,15 @@ const (
 	RoleViewer        Role = "viewer"
 	RoleOperator      Role = "operator"
 	RoleSecurityAdmin Role = "security_admin"
+	RoleIdentityAdmin Role = "identity_admin"
+	RolePolicyAdmin   Role = "policy_admin"
+	RoleCryptoAdmin   Role = "crypto_admin"
 )
 
 // Valid reports whether r is one of the recognized RBAC roles.
 func (r Role) Valid() bool {
 	switch r {
-	case RoleViewer, RoleOperator, RoleSecurityAdmin:
+	case RoleViewer, RoleOperator, RoleSecurityAdmin, RoleIdentityAdmin, RolePolicyAdmin, RoleCryptoAdmin:
 		return true
 	default:
 		return false
@@ -34,15 +37,33 @@ func (r Role) CanResolveApprovals() bool {
 	return r == RoleOperator || r == RoleSecurityAdmin
 }
 
-// CanManageConfig reports whether the role may invoke ConfigService or toggle
-// security invariants such as AirgapMode.
+// CanManageIdentities reports whether the role may manage operators, RBAC bindings,
+// and principal revocations.
+func (r Role) CanManageIdentities() bool {
+	return r == RoleIdentityAdmin || r == RoleSecurityAdmin
+}
+
+// CanManagePolicy reports whether the role may manage policy rules, governance,
+// and versioned configuration changes/rollbacks.
+func (r Role) CanManagePolicy() bool {
+	return r == RolePolicyAdmin || r == RoleSecurityAdmin
+}
+
+// CanManageCrypto reports whether the role may manage PKI, trusted keys,
+// certificate/key revocations, and signed WASM skill loading.
+func (r Role) CanManageCrypto() bool {
+	return r == RoleCryptoAdmin || r == RoleSecurityAdmin
+}
+
+// CanManageConfig reports whether the role may invoke administrative config
+// management (compound security_admin or specialized policy_admin).
 func (r Role) CanManageConfig() bool {
-	return r == RoleSecurityAdmin
+	return r == RoleSecurityAdmin || r == RolePolicyAdmin
 }
 
 // CanLoadSkills reports whether the role may load signed WASM skill bundles.
 func (r Role) CanLoadSkills() bool {
-	return r == RoleSecurityAdmin
+	return r == RoleSecurityAdmin || r == RoleCryptoAdmin
 }
 
 // NormalizeTenantID trims whitespace and maps empty values to DefaultTenantID.

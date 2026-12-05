@@ -38,6 +38,7 @@ message ResolveApprovalRequest {
   string nonce = 4;
   string decision = 5;
   string reason = 6;
+  bytes signed_approval_json = 7;
 }
 
 message ResolveApprovalResponse {

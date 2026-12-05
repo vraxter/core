@@ -9,10 +9,11 @@ import (
 // RoleBinding associates an authenticated principal with an explicit RBAC role
 // scoped to a tenant and vertical.
 type RoleBinding struct {
-	PrincipalID string      `json:"principal_id" yaml:"principal_id"`
-	TenantID    string      `json:"tenant_id" yaml:"tenant_id"`
-	VerticalID  string      `json:"vertical_id" yaml:"vertical_id"`
-	Role        kernel.Role `json:"role" yaml:"role"`
+	PrincipalID       string      `json:"principal_id" yaml:"principal_id"`
+	TenantID          string      `json:"tenant_id" yaml:"tenant_id"`
+	VerticalID        string      `json:"vertical_id" yaml:"vertical_id"`
+	Role              kernel.Role `json:"role" yaml:"role"`
+	ApproverPubKeyHex string      `json:"approver_pub_key_hex,omitempty" yaml:"approver_pub_key_hex,omitempty"`
 }
 
 // RBACConfig defines explicit principal-to-role bindings. Unbound principals

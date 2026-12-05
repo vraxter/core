@@ -3,6 +3,7 @@ package transport_test
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
@@ -430,6 +431,28 @@ func (m *mockBackend) ResolvePlan(_ context.Context, _ kernel.ResolvePlanRequest
 		}
 	}
 	return resp, err
+}
+
+func (m *mockBackend) Revoke(context.Context, kernel.Principal, kernel.RevocationKind, string, string) (kernel.RevocationRecord, error) {
+	return kernel.RevocationRecord{}, nil
+}
+func (m *mockBackend) IsRevoked(context.Context, string, string, kernel.RevocationKind, string) (bool, error) {
+	return false, nil
+}
+func (m *mockBackend) ListRevocations(context.Context, kernel.Principal, kernel.RevocationKind) ([]kernel.RevocationRecord, error) {
+	return nil, nil
+}
+func (m *mockBackend) ConfigHistory(context.Context, kernel.Principal, int) ([]kernel.ConfigVersionRecord, error) {
+	return nil, nil
+}
+func (m *mockBackend) ConfigDiff(context.Context, kernel.Principal, int, int) ([]kernel.ConfigDiffEntry, error) {
+	return nil, nil
+}
+func (m *mockBackend) ConfigRollback(context.Context, kernel.Principal, int, string) (kernel.ConfigVersionRecord, error) {
+	return kernel.ConfigVersionRecord{}, nil
+}
+func (m *mockBackend) ApplySignedConfigProposal(context.Context, kernel.Principal, kernel.ConfigProposal, []ed25519.PublicKey) (kernel.ConfigVersionRecord, error) {
+	return kernel.ConfigVersionRecord{}, nil
 }
 
 func (m *mockBackend) accessDeniedCount() int {

@@ -66,6 +66,8 @@ type ApprovalTicket struct {
 	Proposal             ActionProposal `json:"proposal"`
 	RequestedBy          string         `json:"requested_by"`
 	ResolvedBy           string         `json:"resolved_by,omitempty"`
+	ApproverPubKey       string         `json:"approver_pub_key,omitempty"`
+	ApproverSignature    string         `json:"approver_signature,omitempty"`
 	Reason               string         `json:"reason,omitempty"`
 	CreatedAt            time.Time      `json:"created_at"`
 	ExpiresAt            time.Time      `json:"expires_at"`
@@ -98,8 +100,9 @@ type ApprovalResolution struct {
 	ExpectedPolicyHash           string           `json:"expected_policy_hash,omitempty"`
 	ExpectedExecutionContextHash string           `json:"expected_execution_context_hash,omitempty"`
 	Decision                     ApprovalDecision `json:"decision"`
-	Approver                     Principal        `json:"approver"`
-	Reason                       string           `json:"reason,omitempty"`
+	Approver                     Principal             `json:"approver"`
+	Reason                       string                `json:"reason,omitempty"`
+	SignedApproval               *SignedApprovalObject `json:"signed_approval,omitempty"`
 }
 
 // ApprovalResolutionResult returns the updated ticket and, when approved, the

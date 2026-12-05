@@ -20,15 +20,25 @@ type auditAppender interface {
 	AppendAudit(ctx context.Context, input kernel.AuditEntryInput) (kernel.AuditEntry, error)
 }
 
+type revocationChecker interface {
+	IsRevoked(ctx context.Context, tenantID, verticalID string, kind kernel.RevocationKind, subject string) (bool, error)
+}
+
 type authInterceptor struct {
 	audit             auditAppender
+	revocations       revocationChecker
 	defaultTenantID   string
 	defaultVerticalID string
 }
 
 func newAuthInterceptor(audit auditAppender, defaultTenantID, defaultVerticalID string) *authInterceptor {
+	var rev revocationChecker
+	if r, ok := audit.(revocationChecker); ok {
+		rev = r
+	}
 	return &authInterceptor{
 		audit:             audit,
+		revocations:       rev,
 		defaultTenantID:   kernel.NormalizeTenantID(defaultTenantID),
 		defaultVerticalID: defaultVerticalID,
 	}
@@ -83,6 +93,33 @@ func (a *authInterceptor) authenticateAndAuthorize(ctx context.Context, fullMeth
 			return PeerIdentity{}, status.Error(codes.Internal, "fail-closed audit ledger failure")
 		}
 		return PeerIdentity{}, status.Error(codes.Unauthenticated, "peer authentication failed")
+	}
+
+	if a.revocations != nil {
+		revoked, revErr := a.revocations.IsRevoked(ctx, id.Principal.TenantID, id.Principal.VerticalID, kernel.RevocationPrincipal, id.Principal.ID)
+		if revErr != nil {
+			return PeerIdentity{}, status.Error(codes.Internal, "fail-closed revocation lookup failure")
+		}
+		if revoked {
+			reason := fmt.Sprintf("principal %q has been revoked", id.Principal.ID)
+			if auditErr := a.recordAccessDenied(ctx, id, fullMethod, reason); auditErr != nil {
+				return PeerIdentity{}, status.Error(codes.Internal, "fail-closed audit ledger failure")
+			}
+			return PeerIdentity{}, status.Error(codes.PermissionDenied, reason)
+		}
+		if id.CertSerial != "" {
+			certRev, certErr := a.revocations.IsRevoked(ctx, id.Principal.TenantID, id.Principal.VerticalID, kernel.RevocationCertSerial, id.CertSerial)
+			if certErr != nil {
+				return PeerIdentity{}, status.Error(codes.Internal, "fail-closed cert revocation lookup failure")
+			}
+			if certRev {
+				reason := fmt.Sprintf("certificate serial %q has been revoked", id.CertSerial)
+				if auditErr := a.recordAccessDenied(ctx, id, fullMethod, reason); auditErr != nil {
+					return PeerIdentity{}, status.Error(codes.Internal, "fail-closed audit ledger failure")
+				}
+				return PeerIdentity{}, status.Error(codes.PermissionDenied, reason)
+			}
+		}
 	}
 
 	if !isRoleAllowedForMethod(id.Principal.Role, fullMethod) {
@@ -152,9 +189,14 @@ func isRoleAllowedForMethod(role kernel.Role, fullMethod string) bool {
 }
 
 func allowedRolesForMethod(fullMethod string) []kernel.Role {
-	allRoles := []kernel.Role{kernel.RoleViewer, kernel.RoleOperator, kernel.RoleSecurityAdmin}
+	allRoles := []kernel.Role{
+		kernel.RoleViewer, kernel.RoleOperator, kernel.RoleIdentityAdmin,
+		kernel.RolePolicyAdmin, kernel.RoleCryptoAdmin, kernel.RoleSecurityAdmin,
+	}
 	opAndAdmin := []kernel.Role{kernel.RoleOperator, kernel.RoleSecurityAdmin}
-	adminOnly := []kernel.Role{kernel.RoleSecurityAdmin}
+	policyAdmins := []kernel.Role{kernel.RolePolicyAdmin, kernel.RoleSecurityAdmin}
+	revokeAdmins := []kernel.Role{kernel.RoleIdentityAdmin, kernel.RoleCryptoAdmin, kernel.RoleSecurityAdmin}
+	bundleAdmins := []kernel.Role{kernel.RolePolicyAdmin, kernel.RoleCryptoAdmin, kernel.RoleSecurityAdmin}
 
 	switch fullMethod {
 	case "/vraxter.v1.ConfigService/GetHealth",
@@ -175,7 +217,10 @@ func allowedRolesForMethod(fullMethod string) []kernel.Role {
 		"/vraxter.v1.ObjectiveService/GetObjective",
 		"/vraxter.v1.ObjectiveService/ListObjectives",
 		"/vraxter.v1.ObjectiveService/ExportEvidence",
-		"/vraxter.v1.ObjectiveService/ListCapabilities":
+		"/vraxter.v1.ObjectiveService/ListCapabilities",
+		"/vraxter.v1.AdminService/ListRevocations",
+		"/vraxter.v1.AdminService/ConfigHistory",
+		"/vraxter.v1.AdminService/ConfigDiff":
 		return allRoles
 	case "/vraxter.v1.EventService/IngestEvent",
 		"/vraxter.v1.ApprovalService/ResolveApproval",
@@ -195,9 +240,14 @@ func allowedRolesForMethod(fullMethod string) []kernel.Role {
 		"/vraxter.v1.PlaybookService/SavePlaybook",
 		"/vraxter.v1.PlaybookService/PromoteSession":
 		return opAndAdmin
+	case "/vraxter.v1.AdminService/Revoke":
+		return revokeAdmins
 	case "/vraxter.v1.ConfigService/UpdateConfig",
-		"/vraxter.v1.SkillService/LoadBundle":
-		return adminOnly
+		"/vraxter.v1.AdminService/ConfigRollback",
+		"/vraxter.v1.AdminService/ApplySignedProposal":
+		return policyAdmins
+	case "/vraxter.v1.SkillService/LoadBundle":
+		return bundleAdmins
 	default:
 		return nil
 	}
@@ -242,7 +292,8 @@ func mapKernelError(err error) error {
 	switch {
 	case errors.Is(err, kernel.ErrPermissionDenied), errors.Is(err, kernel.ErrDenied), errors.Is(err, kernel.ErrAirgapViolation),
 		errors.Is(err, kernel.ErrSSRFBlocked), errors.Is(err, kernel.ErrNetworkDenied),
-		errors.Is(err, kernel.ErrDNSRebindingDetected), errors.Is(err, kernel.ErrRedirectBlocked):
+		errors.Is(err, kernel.ErrDNSRebindingDetected), errors.Is(err, kernel.ErrRedirectBlocked),
+		errors.Is(err, kernel.ErrRevoked):
 		return status.Error(codes.PermissionDenied, err.Error())
 	case errors.Is(err, kernel.ErrInvalidInput), errors.Is(err, kernel.ErrInvalidConfig),
 		errors.Is(err, kernel.ErrInvalidTenant), errors.Is(err, kernel.ErrInvalidVertical),
@@ -257,7 +308,9 @@ func mapKernelError(err error) error {
 		errors.Is(err, kernel.ErrSkillHashMismatch), errors.Is(err, kernel.ErrForbiddenImport),
 		errors.Is(err, kernel.ErrSessionClosed), errors.Is(err, kernel.ErrSessionExpired),
 		errors.Is(err, kernel.ErrPlanTampered), errors.Is(err, kernel.ErrPlanAlreadyResolved),
-		errors.Is(err, kernel.ErrCognitiveInvalidOutput):
+		errors.Is(err, kernel.ErrCognitiveInvalidOutput), errors.Is(err, kernel.ErrApprovalSignatureInvalid),
+		errors.Is(err, kernel.ErrLicenseInvalid), errors.Is(err, kernel.ErrVerticalIncompatible),
+		errors.Is(err, kernel.ErrAnchorForkDetected), errors.Is(err, kernel.ErrConfigSignatureInvalid):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, kernel.ErrRateLimited), errors.Is(err, kernel.ErrConcurrencyLimit), errors.Is(err, kernel.ErrTokenBudgetExceeded):
 		return status.Error(codes.ResourceExhausted, err.Error())

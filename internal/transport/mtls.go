@@ -74,11 +74,21 @@ func ExtractMTLSIdentity(tlsInfo credentials.TLSInfo) (PeerIdentity, error) {
 		return PeerIdentity{}, kernel.WrapError(kernel.ErrPermissionDenied, "ExtractMTLSIdentity", "verified client X.509 certificate required")
 	}
 	leaf := tlsInfo.State.VerifiedChains[0][0]
+	serial := ""
+	if leaf.SerialNumber != nil {
+		serial = leaf.SerialNumber.Text(16)
+	}
 
 	if id, ok := extractFromSPIFFE(leaf.URIs); ok {
+		id.CertSerial = serial
 		return id, nil
 	}
-	return extractFromSubject(leaf)
+	id, err := extractFromSubject(leaf)
+	if err != nil {
+		return PeerIdentity{}, err
+	}
+	id.CertSerial = serial
+	return id, nil
 }
 
 func extractFromSPIFFE(uris []*url.URL) (PeerIdentity, bool) {

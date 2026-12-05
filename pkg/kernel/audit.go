@@ -46,6 +46,13 @@ const (
 	AuditObjectiveFailed      AuditEventKind = "objective_failed"
 	AuditObjectiveAborted     AuditEventKind = "objective_aborted"
 	AuditEvidenceEmitted      AuditEventKind = "evidence_emitted"
+	AuditRevocationCreated    AuditEventKind = "revocation_created"
+	AuditConfigRolledBack     AuditEventKind = "config_rolled_back"
+	AuditLicenseChecked       AuditEventKind = "license_checked"
+	AuditClockAnomaly         AuditEventKind = "clock_anomaly"
+	AuditLedgerAnchored       AuditEventKind = "ledger_anchored"
+	AuditAnchorForkDetected   AuditEventKind = "anchor_fork_detected"
+	AuditVerticalInstalled    AuditEventKind = "vertical_installed"
 )
 
 // AuditEntryInput is the caller-supplied payload submitted to AuditLedger.Append.

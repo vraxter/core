@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"net"
 	"os"
@@ -69,6 +70,13 @@ type Backend interface {
 	AbortObjective(ctx context.Context, principal kernel.Principal, objectiveID, reason string) (kernel.ObjectiveRunResult, error)
 	ExportEvidenceBundle(ctx context.Context, principal kernel.Principal, objectiveID string) (kernel.EvidenceBundle, error)
 	ListCapabilities(ctx context.Context, tenantID, verticalID string) ([]kernel.CapabilityMetadata, error)
+	Revoke(ctx context.Context, principal kernel.Principal, kind kernel.RevocationKind, subject, reason string) (kernel.RevocationRecord, error)
+	IsRevoked(ctx context.Context, tenantID, verticalID string, kind kernel.RevocationKind, subject string) (bool, error)
+	ListRevocations(ctx context.Context, principal kernel.Principal, kind kernel.RevocationKind) ([]kernel.RevocationRecord, error)
+	ConfigHistory(ctx context.Context, principal kernel.Principal, limit int) ([]kernel.ConfigVersionRecord, error)
+	ConfigDiff(ctx context.Context, principal kernel.Principal, fromVersion, toVersion int) ([]kernel.ConfigDiffEntry, error)
+	ConfigRollback(ctx context.Context, principal kernel.Principal, targetVersion int, reason string) (kernel.ConfigVersionRecord, error)
+	ApplySignedConfigProposal(ctx context.Context, principal kernel.Principal, prop kernel.ConfigProposal, trustedPubKeys []ed25519.PublicKey) (kernel.ConfigVersionRecord, error)
 }
 
 // ServerConfig configures the segregated gRPC listeners (UDS and/or TCP mTLS 1.3).
@@ -164,6 +172,15 @@ func (s *Server) UDSPath() string { return s.udsPath }
 // MTLSAddr returns the bound TCP mTLS address (useful when ListenAddr uses ":0").
 func (s *Server) MTLSAddr() string { return s.mtlsAddr }
 
+// RevokePrincipalStream immediately terminates any live telemetry streams owned
+// by principalID when an operator or credential is revoked.
+func (s *Server) RevokePrincipalStream(principalID string) int {
+	if s.hub == nil {
+		return 0
+	}
+	return s.hub.RevokePrincipal(principalID)
+}
+
 const defaultGracefulStopTimeout = 5 * time.Second
 
 // Stop closes active telemetry streams, attempts GracefulStop with a bounded
@@ -240,5 +257,6 @@ func (s *Server) buildGRPCServer(creds credentials.TransportCredentials) *grpc.S
 	vraxterv1.RegisterTopologyServiceServer(srv, &topologyService{backend: s.backend})
 	vraxterv1.RegisterPlaybookServiceServer(srv, &playbookService{backend: s.backend})
 	vraxterv1.RegisterObjectiveServiceServer(srv, &objectiveService{backend: s.backend})
+	vraxterv1.RegisterAdminServiceServer(srv, &adminService{backend: s.backend})
 	return srv
 }

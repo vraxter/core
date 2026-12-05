@@ -89,11 +89,11 @@ func (s *eventService) IngestEvent(ctx context.Context, req *vraxterv1.IngestEve
 
 func (s *eventService) SubscribeTelemetry(req *vraxterv1.SubscribeTelemetryRequest, stream vraxterv1.EventService_SubscribeTelemetryServer) error {
 	ctx := stream.Context()
-	_, tenant, vertical, err := authorizeScope(ctx, s.backend, "/vraxter.v1.EventService/SubscribeTelemetry", req.GetTenantId(), req.GetVerticalId())
+	id, tenant, vertical, err := authorizeScope(ctx, s.backend, "/vraxter.v1.EventService/SubscribeTelemetry", req.GetTenantId(), req.GetVerticalId())
 	if err != nil {
 		return err
 	}
-	ch, cancel := s.hub.Subscribe(tenant, vertical)
+	ch, cancel := s.hub.SubscribePrincipal(tenant, vertical, id.Principal.ID)
 	defer cancel()
 
 	for {

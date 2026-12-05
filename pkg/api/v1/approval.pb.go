@@ -222,15 +222,16 @@ func (x *GetApprovalResponse) GetTicket() *ApprovalTicket {
 }
 
 type ResolveApprovalRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	VerticalId    string                 `protobuf:"bytes,2,opt,name=vertical_id,json=verticalId,proto3" json:"vertical_id,omitempty"`
-	ApprovalId    string                 `protobuf:"bytes,3,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
-	Nonce         string                 `protobuf:"bytes,4,opt,name=nonce,proto3" json:"nonce,omitempty"`
-	Decision      string                 `protobuf:"bytes,5,opt,name=decision,proto3" json:"decision,omitempty"`
-	Reason        string                 `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	TenantId           string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	VerticalId         string                 `protobuf:"bytes,2,opt,name=vertical_id,json=verticalId,proto3" json:"vertical_id,omitempty"`
+	ApprovalId         string                 `protobuf:"bytes,3,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
+	Nonce              string                 `protobuf:"bytes,4,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	Decision           string                 `protobuf:"bytes,5,opt,name=decision,proto3" json:"decision,omitempty"`
+	Reason             string                 `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
+	SignedApprovalJson []byte                 `protobuf:"bytes,7,opt,name=signed_approval_json,json=signedApprovalJson,proto3" json:"signed_approval_json,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ResolveApprovalRequest) Reset() {
@@ -305,6 +306,13 @@ func (x *ResolveApprovalRequest) GetReason() string {
 	return ""
 }
 
+func (x *ResolveApprovalRequest) GetSignedApprovalJson() []byte {
+	if x != nil {
+		return x.SignedApprovalJson
+	}
+	return nil
+}
+
 type ResolveApprovalResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ticket        *ApprovalTicket        `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
@@ -376,7 +384,7 @@ const file_vraxter_v1_approval_proto_rawDesc = "" +
 	"\vapproval_id\x18\x03 \x01(\tR\n" +
 	"approvalId\"I\n" +
 	"\x13GetApprovalResponse\x122\n" +
-	"\x06ticket\x18\x01 \x01(\v2\x1a.vraxter.v1.ApprovalTicketR\x06ticket\"\xc1\x01\n" +
+	"\x06ticket\x18\x01 \x01(\v2\x1a.vraxter.v1.ApprovalTicketR\x06ticket\"\xf3\x01\n" +
 	"\x16ResolveApprovalRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1f\n" +
 	"\vvertical_id\x18\x02 \x01(\tR\n" +
@@ -385,7 +393,8 @@ const file_vraxter_v1_approval_proto_rawDesc = "" +
 	"approvalId\x12\x14\n" +
 	"\x05nonce\x18\x04 \x01(\tR\x05nonce\x12\x1a\n" +
 	"\bdecision\x18\x05 \x01(\tR\bdecision\x12\x16\n" +
-	"\x06reason\x18\x06 \x01(\tR\x06reason\"\x8c\x01\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\x120\n" +
+	"\x14signed_approval_json\x18\a \x01(\fR\x12signedApprovalJson\"\x8c\x01\n" +
 	"\x17ResolveApprovalResponse\x122\n" +
 	"\x06ticket\x18\x01 \x01(\v2\x1a.vraxter.v1.ApprovalTicketR\x06ticket\x12=\n" +
 	"\raction_result\x18\x02 \x01(\v2\x18.vraxter.v1.ActionResultR\factionResult2\x8d\x02\n" +

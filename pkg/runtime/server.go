@@ -49,6 +49,11 @@ func (k *Kernel) NewGRPCServer(tCfg config.TransportConfig, peerMappings []PeerM
 	if err != nil {
 		return nil, err
 	}
+	k.RegisterRevocationHook(func(kind kernel.RevocationKind, subject string) {
+		if kind == kernel.RevocationPrincipal {
+			srv.RevokePrincipalStream(subject)
+		}
+	})
 	return &GRPCServer{inner: srv}, nil
 }
 
@@ -231,9 +236,37 @@ func (a *kernelTransportAdapter) AbortObjective(ctx context.Context, p kernel.Pr
 }
 
 func (a *kernelTransportAdapter) ExportEvidenceBundle(ctx context.Context, p kernel.Principal, objectiveID string) (kernel.EvidenceBundle, error) {
-	return a.k.ExportEvidenceBundle(ctx, p, objectiveID)
+	return a.k.ExportAnchoredEvidenceBundle(ctx, p, objectiveID)
 }
 
 func (a *kernelTransportAdapter) ListCapabilities(ctx context.Context, tenantID, verticalID string) ([]kernel.CapabilityMetadata, error) {
 	return a.k.ListCapabilities(ctx, tenantID, verticalID)
+}
+
+func (a *kernelTransportAdapter) Revoke(ctx context.Context, p kernel.Principal, kind kernel.RevocationKind, subject, reason string) (kernel.RevocationRecord, error) {
+	return a.k.Revoke(ctx, p, kind, subject, reason)
+}
+
+func (a *kernelTransportAdapter) IsRevoked(ctx context.Context, tenantID, verticalID string, kind kernel.RevocationKind, subject string) (bool, error) {
+	return a.k.IsRevoked(ctx, tenantID, verticalID, kind, subject)
+}
+
+func (a *kernelTransportAdapter) ListRevocations(ctx context.Context, p kernel.Principal, kind kernel.RevocationKind) ([]kernel.RevocationRecord, error) {
+	return a.k.ListRevocations(ctx, p, kind)
+}
+
+func (a *kernelTransportAdapter) ConfigHistory(ctx context.Context, p kernel.Principal, limit int) ([]kernel.ConfigVersionRecord, error) {
+	return a.k.ConfigHistory(ctx, p, limit)
+}
+
+func (a *kernelTransportAdapter) ConfigDiff(ctx context.Context, p kernel.Principal, fromVersion, toVersion int) ([]kernel.ConfigDiffEntry, error) {
+	return a.k.ConfigDiff(ctx, p, fromVersion, toVersion)
+}
+
+func (a *kernelTransportAdapter) ConfigRollback(ctx context.Context, p kernel.Principal, targetVersion int, reason string) (kernel.ConfigVersionRecord, error) {
+	return a.k.ConfigRollback(ctx, p, targetVersion, reason)
+}
+
+func (a *kernelTransportAdapter) ApplySignedConfigProposal(ctx context.Context, p kernel.Principal, prop kernel.ConfigProposal, trustedPubKeys []ed25519.PublicKey) (kernel.ConfigVersionRecord, error) {
+	return a.k.ApplySignedConfigProposal(ctx, p, prop, trustedPubKeys)
 }

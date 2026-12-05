@@ -189,9 +189,18 @@ func (g *Gate) resolveApprovalChecked(ctx context.Context, req kernel.ApprovalRe
 					"execution_context_hash changed since approval ticket was created",
 				)
 			}
+			// P2.2 Personal Ed25519 Signed Approval Object verification (strictly separated from mTLS channel).
+			if sigErr := g.verifyOptionalSignedApproval(ticket, req); sigErr != nil {
+				return kernel.ApprovalResolutionResult{}, sigErr
+			}
 		}
 	}
-	return g.hitl.ResolveApproval(ctx, req)
+	res, err := g.hitl.ResolveApproval(ctx, req)
+	if err == nil && req.SignedApproval != nil {
+		res.Ticket.ApproverPubKey = req.SignedApproval.SignerPubKey
+		res.Ticket.ApproverSignature = req.SignedApproval.Signature
+	}
+	return res, err
 }
 
 func (g *Gate) checkActiveExplicitDeny(ctx context.Context, approver kernel.Principal, proposal kernel.ActionProposal) error {

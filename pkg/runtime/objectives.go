@@ -6,6 +6,7 @@ import (
 
 	"github.com/vraxter/core/internal/capability"
 	"github.com/vraxter/core/internal/objective"
+	"github.com/vraxter/core/internal/observability"
 	"github.com/vraxter/core/internal/planner"
 	"github.com/vraxter/core/pkg/kernel"
 )
@@ -18,9 +19,14 @@ func (k *Kernel) initObjectiveEngine(pers persistenceBundle, wasmExec kernel.Act
 		cogPlanner = planner.NewCognitivePlanner(caps, decider)
 	}
 	k.objectiveStore = pers.objectiveStore
+	k.revocationStore = pers.revocationStore
+	k.configHistoryStore = pers.configHistoryStore
+	k.metrics = observability.NewMetricsRegistry()
+	_ = k.metrics.SetGauge("vraxter_up", nil, 1)
 	k.capabilities = caps
 	k.detPlanner = detPlanner
 	k.auditSignKey = pers.auditSignKey
+	k.recordInitialConfigVersion(pers)
 	k.objectiveEngine = objective.NewEngine(objective.Dependencies{
 		Store:         pers.objectiveStore,
 		OpStore:       pers.operationStore,

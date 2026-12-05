@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -57,14 +58,23 @@ func (s *approvalService) ResolveApproval(ctx context.Context, req *vraxterv1.Re
 	if err != nil {
 		return nil, err
 	}
+	var signedObj *kernel.SignedApprovalObject
+	if len(req.GetSignedApprovalJson()) > 0 {
+		var tmp kernel.SignedApprovalObject
+		if err := json.Unmarshal(req.GetSignedApprovalJson(), &tmp); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid signed_approval_json")
+		}
+		signedObj = &tmp
+	}
 	res, actRes, err := s.backend.ResolveApproval(ctx, kernel.ApprovalResolution{
-		ApprovalID: req.GetApprovalId(),
-		TenantID:   tenant,
-		VerticalID: vertical,
-		Nonce:      req.GetNonce(),
-		Decision:   kernel.ApprovalDecision(req.GetDecision()),
-		Approver:   scopedPrincipal(id, tenant, vertical),
-		Reason:     req.GetReason(),
+		ApprovalID:     req.GetApprovalId(),
+		TenantID:       tenant,
+		VerticalID:     vertical,
+		Nonce:          req.GetNonce(),
+		Decision:       kernel.ApprovalDecision(req.GetDecision()),
+		Approver:       scopedPrincipal(id, tenant, vertical),
+		Reason:         req.GetReason(),
+		SignedApproval: signedObj,
 	})
 	if err != nil {
 		return nil, mapKernelError(err)

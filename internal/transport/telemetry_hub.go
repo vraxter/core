@@ -11,9 +11,10 @@ import (
 const subscriberBufferSize = 64
 
 type telemetrySub struct {
-	tenantID   string
-	verticalID string
-	ch         chan kernel.TelemetryEvent
+	tenantID    string
+	verticalID  string
+	principalID string
+	ch          chan kernel.TelemetryEvent
 }
 
 // TelemetryHub implements kernel.TelemetrySink and fans out OODA telemetry
@@ -36,10 +37,18 @@ func NewTelemetryHub() *TelemetryHub {
 // Subscribe creates a bounded telemetry channel scoped to (tenantID, verticalID)
 // and returns an idempotent unsubscribe callback.
 func (h *TelemetryHub) Subscribe(tenantID, verticalID string) (<-chan kernel.TelemetryEvent, func()) {
+	return h.SubscribePrincipal(tenantID, verticalID, "")
+}
+
+// SubscribePrincipal creates a bounded telemetry channel scoped to
+// (tenantID, verticalID, principalID) so active streams can be immediately
+// terminated upon principal revocation.
+func (h *TelemetryHub) SubscribePrincipal(tenantID, verticalID, principalID string) (<-chan kernel.TelemetryEvent, func()) {
 	sub := &telemetrySub{
-		tenantID:   kernel.NormalizeTenantID(tenantID),
-		verticalID: strings.TrimSpace(verticalID),
-		ch:         make(chan kernel.TelemetryEvent, subscriberBufferSize),
+		tenantID:    kernel.NormalizeTenantID(tenantID),
+		verticalID:  strings.TrimSpace(verticalID),
+		principalID: strings.TrimSpace(principalID),
+		ch:          make(chan kernel.TelemetryEvent, subscriberBufferSize),
 	}
 	h.mu.Lock()
 	if h.closed {
@@ -61,6 +70,29 @@ func (h *TelemetryHub) Subscribe(tenantID, verticalID string) (<-chan kernel.Tel
 		})
 	}
 	return sub.ch, cancel
+}
+
+// RevokePrincipal immediately closes and detaches all active telemetry streams
+// owned by principalID.
+func (h *TelemetryHub) RevokePrincipal(principalID string) int {
+	target := strings.TrimSpace(principalID)
+	if target == "" {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return 0
+	}
+	closedCount := 0
+	for id, sub := range h.subs {
+		if sub.principalID == target {
+			close(sub.ch)
+			delete(h.subs, id)
+			closedCount++
+		}
+	}
+	return closedCount
 }
 
 // Close closes all active subscriber channels so streaming RPCs (e.g.
