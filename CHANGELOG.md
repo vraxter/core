@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.6.1] - 2026-12-05
+
+### Fixed
+
+- **Concurrency Data Race in `VerticalConfig.Normalize` (`pkg/config/vertical.go`):** Clone `Security.RBAC.Bindings` before normalizing fields so concurrent `ComputeExecutionContextHash` / `ComputePolicyHash` calls under sustained multi-worker soak load never race on shared slice backing arrays (caught by P3.2 `-race` soak test).
+- **Native macOS ARM64 Runner (`nightly-validation.yml`):** Switch retired `macos-14` runner label to `macos-latest` (`macos-15` Apple Silicon ARM64).
+
+---
+
 ## [1.6.0] - 2026-12-05
 
 **Phase P3 — Validation & Production Readiness (Hito 4 — Validated Platform)**: reproducible 3-profile benchmark suite (`Micro`, `Load`, `End-to-End`), sustained mixed-workload soak harness with `pprof` snapshots, compile-time-gated `-tags=chaos` deterministic failpoints with 10 Chaos & Recovery scenarios, expanded 7-surface fuzzing (`FuzzMTLSAndProtoParsing`), and native 4-platform validation workflow (`linux/amd64`, `windows/amd64`, `linux/arm64`, `darwin/arm64`).

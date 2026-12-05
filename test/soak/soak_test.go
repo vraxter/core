@@ -346,7 +346,7 @@ func TestP3_SoakSustainedMixedWorkload(t *testing.T) {
 			defer wg.Done()
 			for i := 0; runCtx.Err() == nil; i++ {
 				t0 := time.Now()
-				switch i % 5 {
+				switch (i + id) % 5 {
 				case 0, 1:
 					res, err := k.ExecuteSkill(ctx, kernel.ExecuteSkillRequest{
 						Principal: alice, SkillName: "soak_scan", Input: json.RawMessage(`{}`),

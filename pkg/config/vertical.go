@@ -153,9 +153,14 @@ func (c *VerticalConfig) Normalize() {
 	c.Cognitive.Model = strings.TrimSpace(c.Cognitive.Model)
 	c.Cognitive.BaseURL = strings.TrimSpace(c.Cognitive.BaseURL)
 	c.Cognitive.APIKeySecretRef = strings.TrimSpace(c.Cognitive.APIKeySecretRef)
-	for i := range c.Security.RBAC.Bindings {
-		c.Security.RBAC.Bindings[i].PrincipalID = strings.TrimSpace(c.Security.RBAC.Bindings[i].PrincipalID)
-		c.Security.RBAC.Bindings[i].TenantID = kernel.NormalizeTenantID(c.Security.RBAC.Bindings[i].TenantID)
-		c.Security.RBAC.Bindings[i].VerticalID = strings.TrimSpace(c.Security.RBAC.Bindings[i].VerticalID)
+	if len(c.Security.RBAC.Bindings) > 0 {
+		bindings := make([]RoleBinding, len(c.Security.RBAC.Bindings))
+		for i, b := range c.Security.RBAC.Bindings {
+			b.PrincipalID = strings.TrimSpace(b.PrincipalID)
+			b.TenantID = kernel.NormalizeTenantID(b.TenantID)
+			b.VerticalID = strings.TrimSpace(b.VerticalID)
+			bindings[i] = b
+		}
+		c.Security.RBAC.Bindings = bindings
 	}
 }
