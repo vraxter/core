@@ -215,7 +215,8 @@ func isDurationField(name string) bool {
 	switch name {
 	case "timeout", "request_timeout", "token_window_duration",
 		"reset_timeout", "base_backoff", "max_backoff",
-		"require_approval_ttl", "window", "interval", "jitter":
+		"require_approval_ttl", "window", "interval", "jitter",
+		"max_ttl":
 		return true
 	default:
 		return false

@@ -174,4 +174,24 @@ transport:
 			t.Fatalf("MaxParallelActions=-1 must fail with ErrInvalidConfig, got %v", err)
 		}
 	})
+
+	t.Run("impersonation_max_ttl_duration_string_in_yaml", func(t *testing.T) {
+		raw := `
+tenant_id: default
+vertical_id: sec-ops
+security:
+  impersonation:
+    enabled: true
+    allowed_delegators: ["local-admin"]
+    max_role: operator
+    max_ttl: 5m
+`
+		cfg, err := config.DecodeYAMLStrict([]byte(raw))
+		if err != nil {
+			t.Fatalf("DecodeYAMLStrict impersonation max_ttl: %v", err)
+		}
+		if cfg.Security.Impersonation.MaxTTL != 5*time.Minute {
+			t.Fatalf("MaxTTL = %v, want 5m", cfg.Security.Impersonation.MaxTTL)
+		}
+	})
 }
