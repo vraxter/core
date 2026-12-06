@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,7 +30,10 @@ func (s *eventService) IngestEvent(ctx context.Context, req *vraxterv1.IngestEve
 		return nil, err
 	}
 
-	evID := in.GetId()
+	evID := strings.TrimSpace(in.GetId())
+	if strings.HasPrefix(strings.ToLower(evID), "obj-") {
+		return nil, status.Error(codes.InvalidArgument, "event id prefix 'obj-' is reserved for objectives")
+	}
 	if evID == "" {
 		id, uErr := uuid.NewV7()
 		if uErr != nil {

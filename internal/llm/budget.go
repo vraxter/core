@@ -17,6 +17,7 @@ type BudgetConfig struct {
 }
 
 type usageSample struct {
+	id     uint64
 	at     time.Time
 	tokens int
 }
@@ -28,6 +29,7 @@ type TokenBudget struct {
 	clock func() time.Time
 
 	mu      sync.Mutex
+	nextID  uint64
 	history map[string][]usageSample
 }
 
@@ -81,6 +83,77 @@ func (b *TokenBudget) CheckBeforeCall(tenantID, verticalID string, requestedMaxT
 		effectiveMax = remaining
 	}
 	return effectiveMax, nil
+}
+
+// ReserveBeforeCall atomically reserves effectiveMax tokens under the mutex,
+// eliminating multi-worker TOCTOU overshoot. Call CommitReservation on completion.
+func (b *TokenBudget) ReserveBeforeCall(tenantID, verticalID string, requestedMaxTokens int) (int, uint64, error) {
+	effectiveMax := requestedMaxTokens
+	if effectiveMax <= 0 || effectiveMax > b.cfg.MaxTokensPerCycle {
+		effectiveMax = b.cfg.MaxTokensPerCycle
+	}
+	key := budgetKey(tenantID, verticalID)
+	now := b.clock().UTC()
+	cutoff := now.Add(-b.cfg.WindowDuration)
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	usedTokens, callCount := b.pruneAndSumLocked(key, cutoff)
+	if b.cfg.MaxCallsPerWindow > 0 && callCount >= b.cfg.MaxCallsPerWindow {
+		return 0, 0, kernel.WrapError(
+			kernel.ErrTokenBudgetExceeded,
+			"TokenBudget.ReserveBeforeCall",
+			fmt.Sprintf("max cognitive calls (%d/%s) exceeded", b.cfg.MaxCallsPerWindow, b.cfg.WindowDuration),
+		)
+	}
+	remaining := b.cfg.WindowTokenBudget - usedTokens
+	if remaining <= 0 {
+		return 0, 0, kernel.WrapError(
+			kernel.ErrTokenBudgetExceeded,
+			"TokenBudget.ReserveBeforeCall",
+			fmt.Sprintf("window token budget (%d/%s) exhausted", b.cfg.WindowTokenBudget, b.cfg.WindowDuration),
+		)
+	}
+	if effectiveMax > remaining {
+		effectiveMax = remaining
+	}
+	b.nextID++
+	resID := b.nextID
+	b.history[key] = append(b.history[key], usageSample{id: resID, at: now, tokens: effectiveMax})
+	return effectiveMax, resID, nil
+}
+
+// CommitReservation reconciles a prior reservation with actual usage (or releases it when succeeded=false).
+func (b *TokenBudget) CommitReservation(tenantID, verticalID string, resID uint64, usage kernel.TokenUsage, succeeded bool) {
+	if resID == 0 {
+		return
+	}
+	key := budgetKey(tenantID, verticalID)
+	actual := usage.TotalTokens
+	if actual <= 0 {
+		actual = usage.PromptTokens + usage.CompletionTokens
+	}
+	if actual <= 0 {
+		actual = 1
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	samples := b.history[key]
+	for i := range samples {
+		if samples[i].id == resID {
+			if !succeeded {
+				b.history[key] = append(samples[:i], samples[i+1:]...)
+			} else {
+				samples[i].tokens = actual
+			}
+			return
+		}
+	}
+	if succeeded {
+		b.history[key] = append(samples, usageSample{id: resID, at: b.clock().UTC(), tokens: actual})
+	}
 }
 
 // RecordUsage records actual consumed input + output tokens for the scope.

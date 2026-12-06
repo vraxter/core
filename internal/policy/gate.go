@@ -36,12 +36,16 @@ type ConfigChangeDecision struct {
 	Reason               string
 }
 
+// RevocationCheck verifies whether a principal has been revoked (fail-closed).
+type RevocationCheck func(ctx context.Context, tenantID, verticalID string, kind kernel.RevocationKind, subject string) (bool, error)
+
 // GateConfig configures the single PolicyGate instance.
 type GateConfig struct {
 	HITL                *HITLManager
 	Limiter             *Limiter
 	TrustTierLookup     TrustTierLookup
 	SkillDigestLookup   SkillDigestLookup
+	RevocationCheck     RevocationCheck
 	DefaultEphemeralTTL time.Duration
 	Clock               func() time.Time
 }
@@ -54,6 +58,7 @@ type Gate struct {
 	limiter             *Limiter
 	trustLookup         TrustTierLookup
 	skillDigestLookup   SkillDigestLookup
+	revocationCheck     RevocationCheck
 	defaultEphemeralTTL time.Duration
 	clock               func() time.Time
 
@@ -80,6 +85,7 @@ func NewGate(cfg GateConfig) *Gate {
 		limiter:             limiter,
 		trustLookup:         cfg.TrustTierLookup,
 		skillDigestLookup:   cfg.SkillDigestLookup,
+		revocationCheck:     cfg.RevocationCheck,
 		defaultEphemeralTTL: ephTTL,
 		clock:               clock,
 		verticals:           make(map[string]*policyRuleSet),
@@ -126,6 +132,13 @@ func (g *Gate) Evaluate(
 	if err := principal.Validate(); err != nil {
 		return denyDecision(proposal, principal, actionHash, "", "invalid principal", now),
 			fmt.Errorf("%w: %w", kernel.ErrDenied, err)
+	}
+	if g.revocationCheck != nil {
+		revoked, revErr := g.revocationCheck(ctx, principal.TenantID, principal.VerticalID, kernel.RevocationPrincipal, principal.ID)
+		if revErr != nil || revoked {
+			return denyDecision(proposal, principal, actionHash, "", "principal revoked", now),
+				kernel.WrapError(kernel.ErrDenied, "PolicyGate.Evaluate", fmt.Sprintf("principal %q has been revoked", principal.ID))
+		}
 	}
 	if err := proposal.Validate(); err != nil {
 		return denyDecision(proposal, principal, actionHash, "", "invalid proposal", now), err

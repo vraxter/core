@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/vraxter/core/pkg/kernel"
 )
@@ -17,23 +18,28 @@ const (
 
 // EngineConfig controls worker pool concurrency and bounded backpressure queues.
 type EngineConfig struct {
-	FastQueueSize int
-	SlowQueueSize int
-	FastWorkers   int
-	SlowWorkers   int
+	FastQueueSize            int
+	SlowQueueSize            int
+	FastWorkers              int
+	SlowWorkers              int
+	MaxSyncConcurrency       int
+	MaxEventsPerSourcePerSec int
+	DedupWindow              time.Duration
 }
 
 // Engine runs the continuous OODA loop over bounded queues and separate Fast-Path
 // and Slow-Path worker pools with explicit backpressure and graceful shutdown.
 type Engine struct {
-	cfg    EngineConfig
-	router *DualPathRouter
+	cfg     EngineConfig
+	router  *DualPathRouter
+	guard   *ingressGuard
+	metrics engineMetrics
 
 	mu        sync.Mutex
 	intakeMu  sync.RWMutex
 	slowMu    sync.RWMutex
 	sources   []kernel.EventSource
-	fastQueue chan kernel.Event
+	fastQueue chan fastPathJob
 	slowQueue chan slowPathJob
 	cancel    context.CancelFunc
 	stopOnce  *sync.Once
@@ -65,6 +71,7 @@ func NewEngine(router *DualPathRouter, cfg EngineConfig) (*Engine, error) {
 	return &Engine{
 		cfg:    cfg,
 		router: router,
+		guard:  newIngressGuard(cfg.MaxSyncConcurrency, cfg.MaxEventsPerSourcePerSec, cfg.DedupWindow),
 	}, nil
 }
 
@@ -92,7 +99,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
-	fastQ := make(chan kernel.Event, e.cfg.FastQueueSize)
+	fastQ := make(chan fastPathJob, e.cfg.FastQueueSize)
 	slowQ := make(chan slowPathJob, e.cfg.SlowQueueSize)
 	e.cancel = cancel
 	e.intakeMu.Lock()
@@ -135,36 +142,75 @@ func (e *Engine) Start(ctx context.Context) error {
 }
 
 // SubmitEvent enqueues an event into the bounded Fast-Path queue with explicit
-// backpressure (fails fast instead of spawning unbounded goroutines).
+// backpressure, per-source rate limiting, TTL deduplication, and caller provenance.
 func (e *Engine) SubmitEvent(ctx context.Context, ev kernel.Event) error {
 	ev.Normalize()
 	if err := ev.Validate(); err != nil {
+		e.metrics.rejected.Add(1)
 		return err
+	}
+	if dedup, gErr := e.guard.checkAndRecord(ev); gErr != nil {
+		e.metrics.rejected.Add(1)
+		return gErr
+	} else if dedup {
+		e.metrics.deduplicated.Add(1)
+		return nil
 	}
 
 	e.intakeMu.RLock()
 	defer e.intakeMu.RUnlock()
 
 	if !e.running.Load() {
+		e.metrics.rejected.Add(1)
 		return kernel.WrapError(kernel.ErrNotRunning, "Engine.SubmitEvent", "OODA engine is not running")
 	}
 	if e.stopping.Load() || e.fastQueue == nil {
+		e.metrics.rejected.Add(1)
 		return kernel.WrapError(kernel.ErrShuttingDown, "Engine.SubmitEvent", "OODA engine is shutting down")
 	}
 
+	job := fastPathJob{ev: ev.Clone()}
+	if caller, ok := CallerPrincipalFromContext(ctx); ok {
+		job.principal = caller
+		job.hasPrincipal = true
+	}
+
 	select {
-	case e.fastQueue <- ev.Clone():
+	case e.fastQueue <- job:
+		e.metrics.ingested.Add(1)
 		return nil
 	case <-ctx.Done():
+		e.metrics.rejected.Add(1)
 		return ctx.Err()
 	default:
+		e.metrics.rejected.Add(1)
 		return kernel.WrapError(kernel.ErrRateLimited, "Engine.SubmitEvent", "OODA fast-path event queue full (backpressure)")
 	}
 }
 
-// ProcessEventSync executes the Fast-Path synchronously and optionally waits
-// for Slow-Path cognitive escalation to complete.
+// ProcessEventSync executes the Fast-Path synchronously under a bounded concurrency
+// semaphore and optionally waits for Slow-Path cognitive escalation to complete.
 func (e *Engine) ProcessEventSync(ctx context.Context, ev kernel.Event, waitCognitive bool) (FastPathOutcome, []kernel.ActionResult, error) {
+	ev.Normalize()
+	if err := ev.Validate(); err != nil {
+		e.metrics.rejected.Add(1)
+		return FastPathOutcome{}, nil, err
+	}
+	if dedup, gErr := e.guard.checkAndRecord(ev); gErr != nil {
+		e.metrics.rejected.Add(1)
+		return FastPathOutcome{}, nil, gErr
+	} else if dedup {
+		e.metrics.deduplicated.Add(1)
+		return FastPathOutcome{}, nil, nil
+	}
+	if !e.guard.acquireSync(ctx) {
+		e.metrics.rejected.Add(1)
+		e.metrics.syncRejected.Add(1)
+		return FastPathOutcome{}, nil, kernel.WrapError(kernel.ErrRateLimited, "Engine.ProcessEventSync", "sync event concurrency limit reached (backpressure)")
+	}
+	defer e.guard.releaseSync()
+	e.metrics.ingested.Add(1)
+
 	outcome, job, err := e.router.HandleFastPath(ctx, ev)
 	if err != nil {
 		return outcome, nil, err
@@ -229,10 +275,34 @@ func (e *Engine) Stop(ctx context.Context) error {
 	}
 }
 
-func (e *Engine) runFastWorker(ctx context.Context, fastQ <-chan kernel.Event) {
+// Stats returns current atomic operational counters and live queue depths.
+func (e *Engine) Stats() EngineStats {
+	e.intakeMu.RLock()
+	fLen := len(e.fastQueue)
+	e.intakeMu.RUnlock()
+	e.slowMu.RLock()
+	sLen := len(e.slowQueue)
+	e.slowMu.RUnlock()
+	return EngineStats{
+		EventsIngested:     e.metrics.ingested.Load(),
+		EventsRejected:     e.metrics.rejected.Load(),
+		EventsDeduplicated: e.metrics.deduplicated.Load(),
+		SyncRejected:       e.metrics.syncRejected.Load(),
+		SlowDropped:        e.metrics.slowDropped.Load(),
+		FastQueueDepth:     fLen,
+		SlowQueueDepth:     sLen,
+	}
+}
+
+func (e *Engine) runFastWorker(ctx context.Context, fastQ <-chan fastPathJob) {
 	defer e.fastWG.Done()
-	for ev := range fastQ {
-		_, job, err := e.router.HandleFastPath(ctx, ev)
+	for fj := range fastQ {
+		ev := fj.ev
+		callCtx := ctx
+		if fj.hasPrincipal {
+			callCtx = WithCallerPrincipal(ctx, fj.principal)
+		}
+		_, job, err := e.router.HandleFastPath(callCtx, ev)
 		if err != nil {
 			e.router.pipeline.publishTelemetry(ctx, kernel.TelemetryEvent{
 				TenantID:   ev.TenantID,
@@ -266,6 +336,7 @@ func (e *Engine) enqueueSlowNonBlocking(ctx context.Context, job slowPathJob) {
 	select {
 	case e.slowQueue <- job:
 	default:
+		e.metrics.slowDropped.Add(1)
 		e.router.pipeline.publishTelemetry(ctx, kernel.TelemetryEvent{
 			TenantID:   job.event.TenantID,
 			VerticalID: job.event.VerticalID,

@@ -151,7 +151,11 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 			return info.TrustTier, true
 		},
 		SkillDigestLookup: makeSkillDigestLookup(wasmRuntime),
-		Clock:             clock,
+		RevocationCheck: func(c context.Context, t, v string, kind kernel.RevocationKind, sub string) (bool, error) {
+			rev, _, err := pers.revocationStore.IsRevoked(c, t, v, kind, sub)
+			return rev, err
+		},
+		Clock: clock,
 	})
 	if err := gate.RegisterVertical(cfg); err != nil {
 		rollback()
@@ -205,18 +209,14 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 	}
 	router.SetSessionStore(pers.sessionStore)
 	router.SetPlaybookStore(pers.playbookStore)
-	if guardedDecider != nil {
-		router.SetCognitiveRoute(cfg.TenantID, cfg.VerticalID, ooda.CognitiveRoute{
-			Decider:          guardedDecider,
-			AvailableTargets: b.opts.availableTargets,
-			MaxTokens:        cfg.Cognitive.MaxTokensPerCycle,
-		})
-	}
 	engine, err := ooda.NewEngine(router, ooda.EngineConfig{
-		FastQueueSize: b.opts.fastQueueSize,
-		SlowQueueSize: b.opts.slowQueueSize,
-		FastWorkers:   b.opts.fastWorkers,
-		SlowWorkers:   b.opts.slowWorkers,
+		FastQueueSize:            b.opts.fastQueueSize,
+		SlowQueueSize:            b.opts.slowQueueSize,
+		FastWorkers:              b.opts.fastWorkers,
+		SlowWorkers:              b.opts.slowWorkers,
+		MaxSyncConcurrency:       4,
+		MaxEventsPerSourcePerSec: 200,
+		DedupWindow:              10 * time.Second,
 	})
 	if err != nil {
 		rollback()

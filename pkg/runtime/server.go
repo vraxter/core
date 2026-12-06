@@ -89,6 +89,12 @@ func (a *kernelTransportAdapter) Health(ctx context.Context) transport.HealthSna
 }
 
 func (a *kernelTransportAdapter) SubmitEvent(ctx context.Context, ev kernel.Event) error {
+	if id, ok := transport.PeerIdentityFromContext(ctx); ok {
+		p := id.Principal
+		p.TenantID = ev.TenantID
+		p.VerticalID = ev.VerticalID
+		ctx = ooda.WithCallerPrincipal(ctx, p)
+	}
 	return a.k.SubmitEvent(ctx, ev)
 }
 

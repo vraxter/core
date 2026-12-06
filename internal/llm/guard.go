@@ -37,12 +37,14 @@ func (g *GuardedDecider) Decide(ctx context.Context, req kernel.CognitiveRequest
 	tenantID := kernel.NormalizeTenantID(req.TenantID)
 	req.TenantID = tenantID
 
+	var resID uint64
 	if g.budget != nil {
-		cappedMax, err := g.budget.CheckBeforeCall(tenantID, req.VerticalID, req.MaxTokens)
+		cappedMax, id, err := g.budget.ReserveBeforeCall(tenantID, req.VerticalID, req.MaxTokens)
 		if err != nil {
 			return kernel.CognitiveResponse{}, err
 		}
 		req.MaxTokens = cappedMax
+		resID = id
 	}
 
 	var resp kernel.CognitiveResponse
@@ -62,11 +64,14 @@ func (g *GuardedDecider) Decide(ctx context.Context, req kernel.CognitiveRequest
 		err = callFn(ctx)
 	}
 	if err != nil {
+		if g.budget != nil {
+			g.budget.CommitReservation(tenantID, req.VerticalID, resID, kernel.TokenUsage{}, false)
+		}
 		return kernel.CognitiveResponse{}, err
 	}
 
 	if g.budget != nil {
-		g.budget.RecordUsage(tenantID, req.VerticalID, resp.Usage)
+		g.budget.CommitReservation(tenantID, req.VerticalID, resID, resp.Usage, true)
 	}
 	return resp, nil
 }
@@ -111,10 +116,17 @@ func NewDeciderFromConfig(
 		return nil, err
 	}
 
+	maxCalls := 64
+	if cfg.MaxTokensPerCycle > 0 && cfg.TokenWindowBudget > 0 {
+		if derived := (cfg.TokenWindowBudget / cfg.MaxTokensPerCycle) * 4; derived > maxCalls {
+			maxCalls = derived
+		}
+	}
 	budget, err := NewTokenBudget(BudgetConfig{
 		MaxTokensPerCycle: cfg.MaxTokensPerCycle,
 		WindowTokenBudget: cfg.TokenWindowBudget,
 		WindowDuration:    cfg.TokenWindowDuration,
+		MaxCallsPerWindow: maxCalls,
 	}, clock)
 	if err != nil {
 		return nil, err

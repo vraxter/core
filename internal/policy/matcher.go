@@ -94,7 +94,11 @@ func compilePolicyRules(cfg config.PolicyConfig) (*policyRuleSet, error) {
 					fmt.Sprintf("rule %s CEL expression must return bool", r.ID),
 				)
 			}
-			p, pErr := env.Program(ast, cel.EvalOptions(cel.OptOptimize))
+			p, pErr := env.Program(ast,
+				cel.EvalOptions(cel.OptOptimize),
+				cel.CostLimit(10_000),
+				cel.InterruptCheckFrequency(100),
+			)
 			if pErr != nil {
 				return nil, kernel.WrapError(
 					kernel.ErrInvalidConfig,
@@ -131,7 +135,7 @@ func (rs *policyRuleSet) match(
 		if activation == nil {
 			activation = buildPolicyActivation(ctx, principal, proposal)
 		}
-		out, _, err := rule.program.Eval(activation)
+		out, _, err := rule.program.ContextEval(ctx, activation)
 		if err != nil {
 			return nil, kernel.WrapError(kernel.ErrDenied, "policyRuleSet.match", fmt.Sprintf("CEL eval failed on rule %s: %v", rule.cfg.ID, err))
 		}

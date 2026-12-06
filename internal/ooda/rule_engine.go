@@ -161,7 +161,11 @@ func (re *RuleEngine) compileVerticalRules(tenantID, verticalID string, rules []
 				fmt.Sprintf("fast-path rule %s CEL expression must return bool", r.ID),
 			)
 		}
-		prog, err := env.Program(ast, cel.EvalOptions(cel.OptOptimize))
+		prog, err := env.Program(ast,
+			cel.EvalOptions(cel.OptOptimize),
+			cel.CostLimit(10_000),
+			cel.InterruptCheckFrequency(100),
+		)
 		if err != nil {
 			return nil, kernel.WrapError(
 				kernel.ErrInvalidConfig,
@@ -203,7 +207,7 @@ func (re *RuleEngine) Evaluate(ctx context.Context, ev kernel.Event, snap kernel
 	var result FastPathResult
 
 	for _, rule := range candidates {
-		out, _, err := rule.program.Eval(activation)
+		out, _, err := rule.program.ContextEval(ctx, activation)
 		if err != nil {
 			return FastPathResult{}, kernel.WrapError(
 				kernel.ErrInvalidInput,
@@ -257,7 +261,7 @@ func (re *RuleEngine) Evaluate(ctx context.Context, ev kernel.Event, snap kernel
 				Target:        strings.TrimSpace(rule.cfg.Target),
 				Parameters:    params,
 				SecretRefs:    slices.Clone(rule.cfg.SecretRefs),
-				Rationale:     "fast_path:" + rule.cfg.ID,
+				Rationale:     "fast_path:" + rule.cfg.ID + " source=" + ev.Source,
 			})
 		}
 	}

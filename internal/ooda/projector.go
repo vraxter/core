@@ -126,13 +126,22 @@ func (p *BoundedProjector) Project(ctx context.Context, current kernel.StateSnap
 	return next, nil
 }
 
+const maxEntityKeyBytes = 256
+
 func deriveEntityKey(ev kernel.Event) string {
+	var key string
 	if ev.Metadata != nil {
 		if id := strings.TrimSpace(ev.Metadata["entity_id"]); id != "" {
-			return id
+			key = id
 		}
 	}
-	return ev.Source + ":" + ev.Kind
+	if key == "" {
+		key = ev.Source + ":" + ev.Kind
+	}
+	if len(key) > maxEntityKeyBytes {
+		key = key[:maxEntityKeyBytes]
+	}
+	return key
 }
 
 func boundPayload(raw json.RawMessage, eventID string, maxBytes int) json.RawMessage {

@@ -1,12 +1,33 @@
 package kernel
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
+)
+
+const (
+	// MaxEventIDBytes bounds Event.ID length against unbounded map/ring retention.
+	MaxEventIDBytes = 128
+	// MaxEventSourceBytes bounds Event.Source length.
+	MaxEventSourceBytes = 128
+	// MaxEventKindBytes bounds Event.Kind length.
+	MaxEventKindBytes = 128
+	// MaxEventPayloadBytes caps untrusted Event.Payload size at 256 KiB.
+	MaxEventPayloadBytes = 256 << 10
+	// MaxEventMetadataEntries caps Event.Metadata map entries.
+	MaxEventMetadataEntries = 32
+	// MaxEventMetadataKeyBytes caps each Event.Metadata key length.
+	MaxEventMetadataKeyBytes = 64
+	// MaxEventMetadataValueBytes caps each Event.Metadata value length.
+	MaxEventMetadataValueBytes = 512
+	// MaxEventFutureSkew rejects timestamps spoofed far in the future.
+	MaxEventFutureSkew = 24 * time.Hour
 )
 
 // Event is the canonical typed signal entering the OODA Observe stage.
@@ -35,10 +56,13 @@ func (e *Event) Normalize() {
 	}
 }
 
-// Validate checks all mandatory fields and ensures Payload is valid JSON.
+// Validate checks all mandatory fields, size/shape bounds, and ensures Payload is a valid JSON object.
 func (e Event) Validate() error {
 	if e.ID == "" {
 		return WrapError(ErrInvalidInput, "Event.Validate", "event id is required")
+	}
+	if len(e.ID) > MaxEventIDBytes {
+		return WrapError(ErrInvalidInput, "Event.Validate", fmt.Sprintf("event id exceeds %d bytes", MaxEventIDBytes))
 	}
 	if err := ValidateTenantID(e.TenantID); err != nil {
 		return err
@@ -49,14 +73,40 @@ func (e Event) Validate() error {
 	if e.Source == "" {
 		return WrapError(ErrInvalidInput, "Event.Validate", "event source is required")
 	}
+	if len(e.Source) > MaxEventSourceBytes {
+		return WrapError(ErrInvalidInput, "Event.Validate", fmt.Sprintf("event source exceeds %d bytes", MaxEventSourceBytes))
+	}
 	if e.Kind == "" {
 		return WrapError(ErrInvalidInput, "Event.Validate", "event kind is required")
+	}
+	if len(e.Kind) > MaxEventKindBytes {
+		return WrapError(ErrInvalidInput, "Event.Validate", fmt.Sprintf("event kind exceeds %d bytes", MaxEventKindBytes))
 	}
 	if e.Timestamp.IsZero() {
 		return WrapError(ErrInvalidInput, "Event.Validate", "event timestamp is required")
 	}
-	if len(e.Payload) > 0 && !json.Valid(e.Payload) {
-		return WrapError(ErrInvalidInput, "Event.Validate", "event payload must be valid JSON")
+	if e.Timestamp.After(time.Now().UTC().Add(MaxEventFutureSkew)) {
+		return WrapError(ErrInvalidInput, "Event.Validate", "event timestamp exceeds allowed future clock skew")
+	}
+	if len(e.Payload) > MaxEventPayloadBytes {
+		return WrapError(ErrInvalidInput, "Event.Validate", fmt.Sprintf("event payload exceeds %d bytes", MaxEventPayloadBytes))
+	}
+	if len(e.Payload) > 0 {
+		trimmed := bytes.TrimSpace(e.Payload)
+		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
+			return WrapError(ErrInvalidInput, "Event.Validate", "event payload must be a valid JSON object")
+		}
+	}
+	if len(e.Metadata) > MaxEventMetadataEntries {
+		return WrapError(ErrInvalidInput, "Event.Validate", fmt.Sprintf("event metadata exceeds %d entries", MaxEventMetadataEntries))
+	}
+	for k, v := range e.Metadata {
+		if len(k) == 0 || len(k) > MaxEventMetadataKeyBytes {
+			return WrapError(ErrInvalidInput, "Event.Validate", fmt.Sprintf("event metadata key length must be 1..%d bytes", MaxEventMetadataKeyBytes))
+		}
+		if len(v) > MaxEventMetadataValueBytes {
+			return WrapError(ErrInvalidInput, "Event.Validate", fmt.Sprintf("event metadata value for %q exceeds %d bytes", k, MaxEventMetadataValueBytes))
+		}
 	}
 	return nil
 }
