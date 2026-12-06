@@ -27,6 +27,7 @@ type PolicyDecision struct {
 	TenantID         string       `json:"tenant_id"`
 	VerticalID       string       `json:"vertical_id"`
 	PrincipalID      string       `json:"principal_id"`
+	RequestedBy      string       `json:"requested_by,omitempty"`
 	Effect           PolicyEffect `json:"effect"`
 	Allowed          bool         `json:"allowed"`
 	RequiresApproval bool         `json:"requires_approval"`
@@ -68,6 +69,7 @@ type ApprovalTicket struct {
 	ResolvedBy           string         `json:"resolved_by,omitempty"`
 	ApproverPubKey       string         `json:"approver_pub_key,omitempty"`
 	ApproverSignature    string         `json:"approver_signature,omitempty"`
+	SignedApprovalJSON   string         `json:"signed_approval_json,omitempty"`
 	Reason               string         `json:"reason,omitempty"`
 	CreatedAt            time.Time      `json:"created_at"`
 	ExpiresAt            time.Time      `json:"expires_at"`

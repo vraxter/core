@@ -41,7 +41,8 @@ type ConverseConfig struct {
 	Catalog     CatalogProvider
 	PredictHITL HITLPredictor
 	GetApproval ApprovalGetter
-	HashPlan      PlanHasher
+	HashPlan          PlanHasher
+	HashExecutionPlan func(kernel.ExecutionPlan) (string, error)
 	ContextHashes func(tenantID, verticalID string, targets []string) config.ConfigHashes
 	FourEyes      func(tenantID, verticalID string) bool
 	KernelVersion string

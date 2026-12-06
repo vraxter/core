@@ -191,8 +191,14 @@ func (g *Gate) Evaluate(
 	ttl := matched.RequireApprovalTTL
 	reason := matched.Description
 
-	// Quarantine enforcement: ephemeral WASM skills ALWAYS require HITL approval,
-	// overriding any automatic allow rule.
+	if isForceHITL(ctx) && eff == kernel.EffectAllow {
+		eff = kernel.EffectRequireApproval
+		if ttl <= 0 {
+			ttl = g.defaultEphemeralTTL
+		}
+		reason = "delegation require_local_hitl: mandatory local HITL approval required"
+	}
+	// Quarantine enforcement: ephemeral WASM skills ALWAYS require HITL approval.
 	if proposal.ActionKind == kernel.ActionKindWASMSkill && g.trustLookup != nil {
 		if tier, found := g.trustLookup(proposal.TenantID, proposal.VerticalID, proposal.Target); found && tier == kernel.TrustTierEphemeral {
 			eff = kernel.EffectRequireApproval
@@ -276,23 +282,14 @@ func (g *Gate) AuthorizeConfigChange(principal kernel.Principal, prev, next conf
 	principal.Normalize()
 	prev.Normalize()
 	next.Normalize()
-
 	if err := principal.Validate(); err != nil {
 		return ConfigChangeDecision{}, fmt.Errorf("%w: %w", kernel.ErrPermissionDenied, kernel.WrapError(kernel.ErrDenied, "PolicyGate.AuthorizeConfigChange", err.Error()))
 	}
 	if principal.TenantID != prev.TenantID || principal.VerticalID != prev.VerticalID {
-		return ConfigChangeDecision{}, fmt.Errorf(
-			"%w: %w",
-			kernel.ErrPermissionDenied,
-			kernel.WrapError(kernel.ErrDenied, "PolicyGate.AuthorizeConfigChange", "principal scope does not match target vertical"),
-		)
+		return ConfigChangeDecision{}, fmt.Errorf("%w: %w", kernel.ErrPermissionDenied, kernel.WrapError(kernel.ErrDenied, "PolicyGate.AuthorizeConfigChange", "principal scope does not match target vertical"))
 	}
 	if !principal.Role.CanManageConfig() {
-		return ConfigChangeDecision{}, fmt.Errorf(
-			"%w: %w",
-			kernel.ErrPermissionDenied,
-			kernel.WrapError(kernel.ErrDenied, "PolicyGate.AuthorizeConfigChange", "configuration changes require security_admin role"),
-		)
+		return ConfigChangeDecision{}, fmt.Errorf("%w: %w", kernel.ErrPermissionDenied, kernel.WrapError(kernel.ErrDenied, "PolicyGate.AuthorizeConfigChange", "configuration changes require security_admin role"))
 	}
 	if err := config.ValidateAirgapDowngrade(principal, prev, next); err != nil {
 		return ConfigChangeDecision{}, fmt.Errorf("%w: %w", kernel.ErrDenied, err)
@@ -300,7 +297,6 @@ func (g *Gate) AuthorizeConfigChange(principal kernel.Principal, prev, next conf
 	if err := config.Validate(next); err != nil {
 		return ConfigChangeDecision{}, err
 	}
-
 	return evaluateConfigChangeDecision(prev, next), nil
 }
 

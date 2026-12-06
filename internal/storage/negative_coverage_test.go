@@ -1111,8 +1111,12 @@ func TestNegativePlanStoreFullLifecycleAndTampering(t *testing.T) {
 	}
 
 	// Valid GetPlan by owner, collaborator, and security_admin.
+	expectedScopedHash, err := ComputeExecutionPlanHash(makePlan("pl-1", sess1.SessionID))
+	if err != nil {
+		t.Fatalf("ComputeExecutionPlanHash: %v", err)
+	}
 	loaded, err := planStore.GetPlan(ctx, admin, sess1.SessionID, "pl-1")
-	if err != nil || loaded.PlanHash != hash1 || loaded.Status != kernel.PlanStatusPendingConfirmation {
+	if err != nil || loaded.PlanHash != expectedScopedHash || loaded.Status != kernel.PlanStatusPendingConfirmation {
 		t.Fatalf("GetPlan valid mismatch: %+v err=%v", loaded, err)
 	}
 

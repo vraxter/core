@@ -263,6 +263,7 @@ func toSkillInfo(sk *loadedSkill) kernel.SkillInfo {
 		WasmSHA256:  sk.manifest.WasmSHA256,
 		InputSchema: append([]byte(nil), sk.manifest.InputSchema...),
 		SecretRefs:  refs,
+		NetworkMode: sk.manifest.Network.Mode,
 		Limits:      sk.manifest.Limits,
 		Idempotency: sk.manifest.Idempotency,
 		LoadedAt:    sk.loadedAt,

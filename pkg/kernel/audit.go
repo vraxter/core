@@ -85,6 +85,10 @@ type AuditEntryInput struct {
 	ApprovedBy           string          `json:"approved_by,omitempty"`
 	SkillVersion         string          `json:"skill_version,omitempty"`
 	WASMSHA256           string          `json:"wasm_sha256,omitempty"`
+	EventID              string          `json:"event_id,omitempty"`
+	Source               string          `json:"source,omitempty"`
+	NodeID               string          `json:"node_id,omitempty"`
+	OriginatingClient    string          `json:"originating_client,omitempty"`
 	Summary              string          `json:"summary"`
 	Payload              json.RawMessage `json:"payload,omitempty"`
 }
@@ -106,6 +110,10 @@ func (a *AuditEntryInput) Normalize() {
 	a.ApprovedBy = strings.TrimSpace(a.ApprovedBy)
 	a.SkillVersion = strings.TrimSpace(a.SkillVersion)
 	a.WASMSHA256 = strings.ToLower(strings.TrimSpace(a.WASMSHA256))
+	a.EventID = strings.TrimSpace(a.EventID)
+	a.Source = strings.TrimSpace(a.Source)
+	a.NodeID = strings.TrimSpace(a.NodeID)
+	a.OriginatingClient = strings.TrimSpace(a.OriginatingClient)
 	a.Summary = strings.TrimSpace(a.Summary)
 }
 
@@ -137,6 +145,10 @@ type AuditEntry struct {
 	ApprovedBy           string          `json:"approved_by,omitempty"`
 	SkillVersion         string          `json:"skill_version,omitempty"`
 	WASMSHA256           string          `json:"wasm_sha256,omitempty"`
+	EventID              string          `json:"event_id,omitempty"`
+	Source               string          `json:"source,omitempty"`
+	NodeID               string          `json:"node_id,omitempty"`
+	OriginatingClient    string          `json:"originating_client,omitempty"`
 	Summary              string          `json:"summary"`
 	Payload              json.RawMessage `json:"payload,omitempty"`
 }

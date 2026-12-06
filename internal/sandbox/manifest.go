@@ -19,11 +19,12 @@ import (
 // VerifierConfig defines the Ed25519 trust anchors per TrustTier and maximum
 // resource ceilings enforced when loading WASM skill bundles.
 type VerifierConfig struct {
-	CorporateKeys  []ed25519.PublicKey
-	EphemeralKeys  []ed25519.PublicKey
-	AllowEphemeral bool
-	AirgapMode     bool
-	MaxLimits      kernel.ResourceLimits
+	CorporateKeys      []ed25519.PublicKey
+	EphemeralKeys      []ed25519.PublicKey
+	AllowEphemeral     bool
+	AirgapMode         bool
+	MaxLimits          kernel.ResourceLimits
+	IsPublicKeyRevoked func(tenantID, verticalID, pubKeyHex string) (bool, error)
 }
 
 // CanonicalManifestSigningBytes serializes manifest with Signature cleared
@@ -114,8 +115,24 @@ func VerifyBundle(bundle kernel.SkillBundle, cfg VerifierConfig) (kernel.SkillMa
 	if err != nil {
 		return kernel.SkillManifest{}, err
 	}
-	if !crypto.VerifyWithTrustedKeys(trustedKeys, signingPayload, sigBytes) {
+	var matchedPub ed25519.PublicKey
+	for _, pub := range trustedKeys {
+		if len(pub) == ed25519.PublicKeySize && ed25519.Verify(pub, signingPayload, sigBytes) {
+			matchedPub = pub
+			break
+		}
+	}
+	if len(matchedPub) == 0 {
 		return kernel.SkillManifest{}, kernel.WrapError(kernel.ErrSkillSignatureInvalid, "VerifyBundle", "Ed25519 signature did not verify against trusted tier keys")
+	}
+	if cfg.IsPublicKeyRevoked != nil {
+		revoked, revErr := cfg.IsPublicKeyRevoked(m.TenantID, m.VerticalID, hex.EncodeToString(matchedPub))
+		if revErr != nil {
+			return kernel.SkillManifest{}, kernel.WrapError(kernel.ErrRevoked, "VerifyBundle", "skill signing key revocation check failed (fail-closed): "+revErr.Error())
+		}
+		if revoked {
+			return kernel.SkillManifest{}, kernel.WrapError(kernel.ErrRevoked, "VerifyBundle", "skill signing Ed25519 public key has been revoked")
+		}
 	}
 
 	sum := sha256.Sum256(bundle.WasmBytes)

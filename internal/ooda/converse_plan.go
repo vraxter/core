@@ -270,7 +270,9 @@ func (ce *ConverseEngine) executePlanAndSynthesize(
 		if strings.TrimSpace(synthResp.AssistantMessage) != "" {
 			assistantMsg = strings.TrimSpace(synthResp.AssistantMessage)
 		}
-		if len(synthResp.Artifacts) > 0 {
+		// Security (A2-SEC-10): after PlanGate confirmation (beforeComplete != nil),
+		// synthesis MUST NOT inject unapproved disk artifacts outside the approved plan_hash.
+		if len(synthResp.Artifacts) > 0 && beforeComplete == nil {
 			pendingArtifacts = append(pendingArtifacts, synthResp.Artifacts...)
 		}
 	}

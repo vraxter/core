@@ -14,6 +14,7 @@ import (
 
 	"github.com/vraxter/core/internal/federation"
 	"github.com/vraxter/core/internal/iam"
+	"github.com/vraxter/core/internal/policy"
 	"github.com/vraxter/core/pkg/kernel"
 )
 
@@ -102,23 +103,48 @@ func (k *Kernel) ExecuteDelegatedSkill(ctx context.Context, req DelegatedSkillRe
 	if err != nil {
 		return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, err
 	}
-	if revoked, _ := k.IsRevoked(ctx, leaf.TenantID, leaf.VerticalID, kernel.RevocationPublicKey, leaf.IssuerPubKey); revoked {
-		return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, kernel.WrapError(kernel.ErrRevoked, "ExecuteDelegatedSkill", "delegation issuer key revoked locally")
-	}
-	if revoked, _ := k.IsRevoked(ctx, leaf.TenantID, leaf.VerticalID, kernel.RevocationPrincipal, leaf.OriginPrincipal); revoked {
-		return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, kernel.WrapError(kernel.ErrRevoked, "ExecuteDelegatedSkill", "origin principal revoked locally")
+	// Verify revocations across EVERY hop 0..k fail-closed (both issuer key and origin principal).
+	for i, hop := range req.Chain {
+		revKey, revErr := k.IsRevoked(ctx, hop.TenantID, hop.VerticalID, kernel.RevocationPublicKey, strings.ToLower(hop.IssuerPubKey))
+		if revErr != nil {
+			return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, kernel.WrapError(kernel.ErrRevoked, "ExecuteDelegatedSkill", fmt.Sprintf("hop %d issuer key revocation check failed (fail-closed): %v", i, revErr))
+		}
+		if revKey {
+			return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, kernel.WrapError(kernel.ErrRevoked, "ExecuteDelegatedSkill", fmt.Sprintf("hop %d delegation issuer key revoked locally", i))
+		}
+		revPrin, revErr := k.IsRevoked(ctx, hop.TenantID, hop.VerticalID, kernel.RevocationPrincipal, hop.OriginPrincipal)
+		if revErr != nil {
+			return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, kernel.WrapError(kernel.ErrRevoked, "ExecuteDelegatedSkill", fmt.Sprintf("hop %d principal revocation check failed (fail-closed): %v", i, revErr))
+		}
+		if revPrin {
+			return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, kernel.WrapError(kernel.ErrRevoked, "ExecuteDelegatedSkill", fmt.Sprintf("hop %d origin principal revoked locally", i))
+		}
 	}
 	capMeta, err := k.capabilities.Resolve(ctx, leaf.TenantID, leaf.VerticalID, req.SkillName)
 	if err != nil {
 		return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, err
 	}
-	if err := federation.CheckSkillAllowed(leaf.Attenuation, req.SkillName, capMeta.ReadOnly); err != nil {
+	skillInfo, _ := k.InspectSkill(ctx, leaf.TenantID, leaf.VerticalID, req.SkillName)
+	if err := federation.CheckSkillExecutionAllowed(
+		leaf.Attenuation, req.SkillName, capMeta.ReadOnly,
+		kernel.ActionKindWASMSkill, skillInfo.NetworkMode, skillInfo.SecretRefs, skillInfo.Limits.MaxFuel,
+	); err != nil {
 		_, _ = k.ledger.Append(ctx, kernel.AuditEntryInput{
 			TenantID: leaf.TenantID, VerticalID: leaf.VerticalID, PrincipalID: leaf.OriginPrincipal,
 			Kind: kernel.AuditDelegationDenied, CorrelationID: req.CorrelationID,
 			Summary: fmt.Sprintf("delegation %s denied by attenuation: %v", leaf.DelegationID, err),
 		})
 		return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, err
+	}
+	if leaf.Attenuation.MaxNodeExecutions > 0 {
+		if err := k.reserveDelegationExec(leaf.DelegationID, leaf.Attenuation.MaxNodeExecutions); err != nil {
+			_, _ = k.ledger.Append(ctx, kernel.AuditEntryInput{
+				TenantID: leaf.TenantID, VerticalID: leaf.VerticalID, PrincipalID: leaf.OriginPrincipal,
+				Kind: kernel.AuditDelegationDenied, CorrelationID: req.CorrelationID,
+				Summary: fmt.Sprintf("delegation %s exceeded max_node_executions: %v", leaf.DelegationID, err),
+			})
+			return kernel.ObjectiveRunResult{}, kernel.DelegationReceipt{}, err
+		}
 	}
 	// Shared-resource fencing guard (P4.2): reject stale fencing tokens fail-closed!
 	if req.FencingGuard != nil && strings.TrimSpace(req.SharedResource) != "" {
@@ -149,6 +175,9 @@ func (k *Kernel) ExecuteDelegatedSkill(ctx context.Context, req DelegatedSkillRe
 		var cancel context.CancelFunc
 		execCtx, cancel = context.WithTimeout(ctx, leaf.Attenuation.MaxTimeout)
 		defer cancel()
+	}
+	if leaf.Attenuation.RequireLocalHITL {
+		execCtx = policy.WithForceHITL(execCtx)
 	}
 
 	// Local Trust Kernel re-evaluates PolicyGate + HITL + Audit-Before-Act + WASM Sandbox!
@@ -221,7 +250,11 @@ func (k *Kernel) AuthenticateBreakGlass(ctx context.Context, auth *IAMAuthentica
 	if err != nil {
 		return kernel.Principal{}, err
 	}
-	if revoked, _ := k.IsRevoked(ctx, pr.TenantID, pr.VerticalID, kernel.RevocationPrincipal, pr.ID); revoked {
+	revoked, revErr := k.IsRevoked(ctx, pr.TenantID, pr.VerticalID, kernel.RevocationPrincipal, pr.ID)
+	if revErr != nil {
+		return kernel.Principal{}, kernel.WrapError(kernel.ErrRevoked, "Kernel.AuthenticateBreakGlass", "revocation check failed (fail-closed): "+revErr.Error())
+	}
+	if revoked {
 		return kernel.Principal{}, kernel.WrapError(kernel.ErrRevoked, "Kernel.AuthenticateBreakGlass", "break-glass principal has been revoked")
 	}
 	if _, err := k.ledger.Append(ctx, kernel.AuditEntryInput{
@@ -232,4 +265,17 @@ func (k *Kernel) AuthenticateBreakGlass(ctx context.Context, auth *IAMAuthentica
 		return kernel.Principal{}, kernel.WrapError(kernel.ErrAuditFailure, "Kernel.AuthenticateBreakGlass", err.Error())
 	}
 	return pr, nil
+}
+
+func (k *Kernel) reserveDelegationExec(delegationID string, limit int) error {
+	k.delegExecMu.Lock()
+	defer k.delegExecMu.Unlock()
+	if k.delegExecCounts == nil {
+		k.delegExecCounts = make(map[string]int)
+	}
+	if k.delegExecCounts[delegationID] >= limit {
+		return kernel.WrapError(kernel.ErrDelegationEscalation, "ExecuteDelegatedSkill", fmt.Sprintf("delegation %s reached max_node_executions=%d", delegationID, limit))
+	}
+	k.delegExecCounts[delegationID]++
+	return nil
 }

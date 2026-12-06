@@ -213,7 +213,8 @@ func (k *Kernel) ReconcileOperation(
 	if err != nil {
 		return kernel.OperationRecord{}, err
 	}
-	if rec.ReconciliationState != kernel.ReconcilePending && rec.ExternalEffectState != kernel.ExternalEffectUnknown {
+	if rec.ReconciliationState != kernel.ReconcilePending && rec.ExternalEffectState != kernel.ExternalEffectUnknown &&
+		!(rec.ExecutionState == kernel.ExecStateCompleted && rec.ObjectiveID != "") {
 		return kernel.OperationRecord{}, kernel.WrapError(kernel.ErrInvalidInput, "Kernel.ReconcileOperation", "operation does not require reconciliation")
 	}
 

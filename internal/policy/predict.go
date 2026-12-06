@@ -9,6 +9,23 @@ import (
 	"github.com/vraxter/core/pkg/kernel"
 )
 
+type forceHITLCtxKey struct{}
+
+// WithForceHITL tags ctx so PolicyGate.Evaluate unconditionally requires HITL
+// approval even when a local allow rule matches (enforcing RequireLocalHITL on
+// attenuated cross-node delegations).
+func WithForceHITL(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forceHITLCtxKey{}, true)
+}
+
+func isForceHITL(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(forceHITLCtxKey{}).(bool)
+	return v
+}
+
 // ValidateVertical validates tenant/vertical identifiers and compiles all CEL
 // policy rules without mutating active Gate state (used by hot-reload before audit).
 func (g *Gate) ValidateVertical(cfg config.VerticalConfig) error {
@@ -153,9 +170,21 @@ func (g *Gate) resolveApprovalChecked(ctx context.Context, req kernel.ApprovalRe
 	if g.hitl == nil {
 		return kernel.ApprovalResolutionResult{}, kernel.WrapError(kernel.ErrDenied, "PolicyGate.ResolveApproval", "HITLManager not configured")
 	}
+	if g.revocationCheck != nil {
+		revoked, revErr := g.revocationCheck(ctx, req.Approver.TenantID, req.Approver.VerticalID, kernel.RevocationPrincipal, req.Approver.ID)
+		if revErr != nil || revoked {
+			return kernel.ApprovalResolutionResult{}, kernel.WrapError(kernel.ErrRevoked, "PolicyGate.ResolveApproval", "approver principal has been revoked")
+		}
+	}
 	if req.Decision == kernel.ApprovalApprove {
 		ticket, err := g.hitl.GetApproval(ctx, req.Approver, req.ApprovalID)
 		if err == nil {
+			if g.revocationCheck != nil && strings.TrimSpace(ticket.RequestedBy) != "" {
+				revoked, revErr := g.revocationCheck(ctx, ticket.TenantID, ticket.VerticalID, kernel.RevocationPrincipal, ticket.RequestedBy)
+				if revErr != nil || revoked {
+					return kernel.ApprovalResolutionResult{}, kernel.WrapError(kernel.ErrRevoked, "PolicyGate.ResolveApproval", "requester principal has been revoked")
+				}
+			}
 			if denyErr := g.checkActiveExplicitDeny(ctx, req.Approver, ticket.Proposal); denyErr != nil {
 				return kernel.ApprovalResolutionResult{}, denyErr
 			}
@@ -190,16 +219,12 @@ func (g *Gate) resolveApprovalChecked(ctx context.Context, req kernel.ApprovalRe
 				)
 			}
 			// P2.2 Personal Ed25519 Signed Approval Object verification (strictly separated from mTLS channel).
-			if sigErr := g.verifyOptionalSignedApproval(ticket, req); sigErr != nil {
+			if sigErr := g.verifyOptionalSignedApproval(ctx, ticket, req); sigErr != nil {
 				return kernel.ApprovalResolutionResult{}, sigErr
 			}
 		}
 	}
 	res, err := g.hitl.ResolveApproval(ctx, req)
-	if err == nil && req.SignedApproval != nil {
-		res.Ticket.ApproverPubKey = req.SignedApproval.SignerPubKey
-		res.Ticket.ApproverSignature = req.SignedApproval.Signature
-	}
 	return res, err
 }
 

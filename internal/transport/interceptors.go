@@ -3,7 +3,6 @@ package transport
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -101,35 +100,21 @@ func (a *authInterceptor) authenticateAndAuthorize(ctx context.Context, fullMeth
 		return PeerIdentity{}, status.Error(codes.Unauthenticated, "peer authentication failed")
 	}
 
+	// SECURITY (A2-SEC-03): Check revocations on the underlying authenticated
+	// transport caller BEFORE applying UDS identity delegation so a revoked
+	// delegator can never bypass its own revocation via x-vraxter-act-as.
+	if err := a.checkIdentityRevocations(ctx, id, fullMethod); err != nil {
+		return PeerIdentity{}, err
+	}
+
+	origID := id.Principal.ID
 	id, err = a.applyUDSDelegation(ctx, id, fullMethod)
 	if err != nil {
 		return PeerIdentity{}, err
 	}
-
-	if a.revocations != nil {
-		revoked, revErr := a.revocations.IsRevoked(ctx, id.Principal.TenantID, id.Principal.VerticalID, kernel.RevocationPrincipal, id.Principal.ID)
-		if revErr != nil {
-			return PeerIdentity{}, status.Error(codes.Internal, "fail-closed revocation lookup failure")
-		}
-		if revoked {
-			reason := fmt.Sprintf("principal %q has been revoked", id.Principal.ID)
-			if auditErr := a.recordAccessDenied(ctx, id, fullMethod, reason); auditErr != nil {
-				return PeerIdentity{}, status.Error(codes.Internal, "fail-closed audit ledger failure")
-			}
-			return PeerIdentity{}, status.Error(codes.PermissionDenied, reason)
-		}
-		if id.CertSerial != "" {
-			certRev, certErr := a.revocations.IsRevoked(ctx, id.Principal.TenantID, id.Principal.VerticalID, kernel.RevocationCertSerial, id.CertSerial)
-			if certErr != nil {
-				return PeerIdentity{}, status.Error(codes.Internal, "fail-closed cert revocation lookup failure")
-			}
-			if certRev {
-				reason := fmt.Sprintf("certificate serial %q has been revoked", id.CertSerial)
-				if auditErr := a.recordAccessDenied(ctx, id, fullMethod, reason); auditErr != nil {
-					return PeerIdentity{}, status.Error(codes.Internal, "fail-closed audit ledger failure")
-				}
-				return PeerIdentity{}, status.Error(codes.PermissionDenied, reason)
-			}
+	if id.Principal.ID != origID {
+		if err := a.checkIdentityRevocations(ctx, id, fullMethod); err != nil {
+			return PeerIdentity{}, err
 		}
 	}
 
@@ -141,6 +126,37 @@ func (a *authInterceptor) authenticateAndAuthorize(ctx context.Context, fullMeth
 		return PeerIdentity{}, status.Error(codes.PermissionDenied, reason)
 	}
 	return id, nil
+}
+
+func (a *authInterceptor) checkIdentityRevocations(ctx context.Context, id PeerIdentity, fullMethod string) error {
+	if a.revocations == nil {
+		return nil
+	}
+	revoked, revErr := a.revocations.IsRevoked(ctx, id.Principal.TenantID, id.Principal.VerticalID, kernel.RevocationPrincipal, id.Principal.ID)
+	if revErr != nil {
+		return status.Error(codes.Internal, "fail-closed revocation lookup failure")
+	}
+	if revoked {
+		reason := fmt.Sprintf("principal %q has been revoked", id.Principal.ID)
+		if auditErr := a.recordAccessDenied(ctx, id, fullMethod, reason); auditErr != nil {
+			return status.Error(codes.Internal, "fail-closed audit ledger failure")
+		}
+		return status.Error(codes.PermissionDenied, reason)
+	}
+	if id.CertSerial != "" {
+		certRev, certErr := a.revocations.IsRevoked(ctx, id.Principal.TenantID, id.Principal.VerticalID, kernel.RevocationCertSerial, id.CertSerial)
+		if certErr != nil {
+			return status.Error(codes.Internal, "fail-closed cert revocation lookup failure")
+		}
+		if certRev {
+			reason := fmt.Sprintf("certificate serial %q has been revoked", id.CertSerial)
+			if auditErr := a.recordAccessDenied(ctx, id, fullMethod, reason); auditErr != nil {
+				return status.Error(codes.Internal, "fail-closed audit ledger failure")
+			}
+			return status.Error(codes.PermissionDenied, reason)
+		}
+	}
+	return nil
 }
 
 func (a *authInterceptor) recordAccessDenied(ctx context.Context, id PeerIdentity, method, reason string) error {
@@ -155,11 +171,23 @@ func (a *authInterceptor) recordAccessDenied(ctx context.Context, id PeerIdentit
 	if vertical == "" {
 		vertical = a.defaultVerticalID
 	}
-	payload, _ := json.Marshal(map[string]any{
+	payloadMap := map[string]any{
 		"method":      method,
 		"auth_method": id.Principal.AuthMethod,
 		"reason":      reason,
-	})
+	}
+	if id.OrigPrincipalID != "" {
+		payloadMap["delegated_by"] = id.OrigPrincipalID
+		payloadMap["orig_auth_method"] = id.OrigAuthMethod
+	}
+	if id.PID != 0 || id.UID != 0 || id.WindowsSID != "" {
+		payloadMap["origin_uid"] = id.UID
+		payloadMap["origin_pid"] = id.PID
+		if id.WindowsSID != "" {
+			payloadMap["origin_sid"] = id.WindowsSID
+		}
+	}
+	payload, _ := json.Marshal(payloadMap)
 	_, err := a.audit.AppendAudit(ctx, kernel.AuditEntryInput{
 		TenantID:      tenant,
 		VerticalID:    vertical,
@@ -294,46 +322,6 @@ func authorizeScope(ctx context.Context, audit auditAppender, method, reqTenant,
 		return PeerIdentity{}, "", "", status.Error(codes.PermissionDenied, reason)
 	}
 	return id, tenant, vertical, nil
-}
-
-func mapKernelError(err error) error {
-	if err == nil {
-		return nil
-	}
-	switch {
-	case errors.Is(err, kernel.ErrPermissionDenied), errors.Is(err, kernel.ErrDenied), errors.Is(err, kernel.ErrAirgapViolation),
-		errors.Is(err, kernel.ErrSSRFBlocked), errors.Is(err, kernel.ErrNetworkDenied),
-		errors.Is(err, kernel.ErrDNSRebindingDetected), errors.Is(err, kernel.ErrRedirectBlocked),
-		errors.Is(err, kernel.ErrRevoked):
-		return status.Error(codes.PermissionDenied, err.Error())
-	case errors.Is(err, kernel.ErrInvalidInput), errors.Is(err, kernel.ErrInvalidConfig),
-		errors.Is(err, kernel.ErrInvalidTenant), errors.Is(err, kernel.ErrInvalidVertical),
-		errors.Is(err, kernel.ErrSchemaViolation), errors.Is(err, kernel.ErrApprovalInvalidNonce):
-		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, kernel.ErrApprovalNotFound), errors.Is(err, kernel.ErrSecretNotFound), errors.Is(err, kernel.ErrSessionNotFound), errors.Is(err, kernel.ErrPlanNotFound):
-		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, kernel.ErrSessionConflict):
-		return status.Error(codes.Aborted, err.Error())
-	case errors.Is(err, kernel.ErrApprovalExpired), errors.Is(err, kernel.ErrApprovalAlreadyConsumed),
-		errors.Is(err, kernel.ErrApprovalTampered), errors.Is(err, kernel.ErrSkillSignatureInvalid),
-		errors.Is(err, kernel.ErrSkillHashMismatch), errors.Is(err, kernel.ErrForbiddenImport),
-		errors.Is(err, kernel.ErrSessionClosed), errors.Is(err, kernel.ErrSessionExpired),
-		errors.Is(err, kernel.ErrPlanTampered), errors.Is(err, kernel.ErrPlanAlreadyResolved),
-		errors.Is(err, kernel.ErrCognitiveInvalidOutput), errors.Is(err, kernel.ErrApprovalSignatureInvalid),
-		errors.Is(err, kernel.ErrLicenseInvalid), errors.Is(err, kernel.ErrVerticalIncompatible),
-		errors.Is(err, kernel.ErrAnchorForkDetected), errors.Is(err, kernel.ErrConfigSignatureInvalid):
-		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, kernel.ErrRateLimited), errors.Is(err, kernel.ErrConcurrencyLimit), errors.Is(err, kernel.ErrTokenBudgetExceeded):
-		return status.Error(codes.ResourceExhausted, err.Error())
-	case errors.Is(err, kernel.ErrCircuitOpen):
-		return status.Error(codes.Unavailable, err.Error())
-	case errors.Is(err, kernel.ErrExecutionTimeout), errors.Is(err, context.DeadlineExceeded):
-		return status.Error(codes.DeadlineExceeded, err.Error())
-	case errors.Is(err, kernel.ErrAuditFailure), errors.Is(err, kernel.ErrAuditTampered):
-		return status.Error(codes.Internal, "forensic audit ledger failure")
-	default:
-		return status.Error(codes.Internal, "internal kernel error")
-	}
 }
 
 type authedServerStream struct {

@@ -106,7 +106,8 @@ type SkillInfo struct {
 	TrustTier   TrustTier       `json:"trust_tier"`
 	WasmSHA256  string          `json:"wasm_sha256"`
 	InputSchema json.RawMessage `json:"input_schema,omitempty"`
-	SecretRefs  []string        `json:"secret_refs,omitempty"`
+	SecretRefs  []string            `json:"secret_refs,omitempty"`
+	NetworkMode NetworkMode         `json:"network_mode,omitempty"`
 	Limits      ResourceLimits      `json:"limits"`
 	Idempotency IdempotencyContract `json:"idempotency,omitzero"`
 	LoadedAt    time.Time           `json:"loaded_at"`

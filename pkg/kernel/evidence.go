@@ -94,6 +94,10 @@ type EvidenceBundle struct {
 	AssuranceLevel       EvidenceAssuranceLevel    `json:"assurance_level"`
 	AssuranceNote        string                    `json:"assurance_note"`
 	ObjectiveID          string                    `json:"objective_id"`
+	ExecutionKind        string                    `json:"execution_kind,omitempty"`
+	EventID              string                    `json:"event_id,omitempty"`
+	Source               string                    `json:"source,omitempty"`
+	OriginatingClient    string                    `json:"originating_client,omitempty"`
 	TenantID             string                    `json:"tenant_id"`
 	VerticalID           string                    `json:"vertical_id"`
 	Title                string                    `json:"title"`

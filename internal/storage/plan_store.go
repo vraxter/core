@@ -12,12 +12,6 @@ import (
 	"github.com/vraxter/core/pkg/kernel"
 )
 
-// ComputePlanHash computes the deterministic RFC 8785 (JCS) SHA-256 hash over
-// the ordered PlannedSteps of an ExecutionPlan to prevent plan tampering.
-func ComputePlanHash(steps []kernel.PlannedStep) (string, error) {
-	return crypto.CanonicalHashValue(steps)
-}
-
 // PlanStore persists ExecutionPlans encrypted with AES-256-GCM bound to AAD
 // "tenant_id|vertical_id|session_id|plan_id", restricting read and resolution
 // strictly to owner/collaborator participants (or security_admin in scope).
@@ -58,12 +52,16 @@ func (ps *PlanStore) SavePlan(ctx context.Context, actor kernel.Principal, plan 
 		return err
 	}
 
-	computedHash, err := ComputePlanHash(plan.Steps)
+	computedHash, err := ComputeExecutionPlanHash(plan)
 	if err != nil {
 		return err
 	}
-	if plan.PlanHash != "" && !crypto.ConstantTimeEqual([]byte(plan.PlanHash), []byte(computedHash)) {
-		return kernel.WrapError(kernel.ErrPlanTampered, "PlanStore.SavePlan", "supplied plan_hash does not match canonical steps")
+	if plan.PlanHash != "" {
+		legacyHash, _ := ComputePlanHash(plan.Steps)
+		if !crypto.ConstantTimeEqual([]byte(plan.PlanHash), []byte(computedHash)) &&
+			!crypto.ConstantTimeEqual([]byte(plan.PlanHash), []byte(legacyHash)) {
+			return kernel.WrapError(kernel.ErrPlanTampered, "PlanStore.SavePlan", "supplied plan_hash does not match canonical plan")
+		}
 	}
 	plan.PlanHash = computedHash
 	if plan.Status == "" {
@@ -275,7 +273,7 @@ FROM execution_plans WHERE plan_id = ?`, planID).Scan(
 		return kernel.ExecutionPlan{}, kernel.WrapError(kernel.ErrPlanTampered, "PlanStore.loadAndVerifyPlan", "corrupted execution plan payload")
 	}
 
-	recomputed, err := ComputePlanHash(plan.Steps)
+	recomputed, err := ComputeExecutionPlanHash(plan)
 	if err != nil {
 		return kernel.ExecutionPlan{}, err
 	}

@@ -88,9 +88,10 @@ func TestRuleEngineTopologyCELFunctionsSubMillisecond(t *testing.T) {
 			ID:         "quarantine-drifted-public-sg",
 			EventKind:  "topology.check",
 			Expression: `has_drifted(event.payload.node_id) && is_public(event.payload.node_id)`,
-			ActionKind: kernel.ActionKindNativeActuator,
-			Target:     "lock-sg",
-			Priority:   100,
+			ActionKind:         kernel.ActionKindNativeActuator,
+			Target:             "lock-sg",
+			ParametersTemplate: json.RawMessage(`{"action":"lock"}`),
+			Priority:           100,
 		},
 	})
 	if err != nil {

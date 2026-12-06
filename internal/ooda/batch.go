@@ -1,6 +1,7 @@
 package ooda
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/vraxter/core/pkg/config"
 	"github.com/vraxter/core/pkg/kernel"
@@ -183,6 +185,9 @@ func (p *ExecutionPipeline) dispatch(ctx context.Context, decision kernel.Policy
 		if !ok {
 			return kernel.ActionResult{}, kernel.WrapError(kernel.ErrInvalidInput, "ExecutionPipeline.dispatch", "native actuator not registered: "+proposal.Target)
 		}
+		if err := validateNativeActuatorParams(ctx, act, proposal.Parameters); err != nil {
+			return kernel.ActionResult{CompletedAt: time.Now().UTC()}, err
+		}
 		out, err := act.Execute(ctx, decision, proposal.Parameters)
 		return kernel.ActionResult{
 			Output:      out,
@@ -234,4 +239,51 @@ func mustMarshalJSON(v any) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return b
+}
+
+type offlineActuatorSchemaLoader struct{}
+
+func (offlineActuatorSchemaLoader) Load(url string) (any, error) {
+	return nil, kernel.WrapError(kernel.ErrAirgapViolation, "validateNativeActuatorParams", "external $ref forbidden: "+url)
+}
+
+func validateNativeActuatorParams(ctx context.Context, act kernel.Actuator, params json.RawMessage) error {
+	trimmed := bytes.TrimSpace(params)
+	if len(trimmed) == 0 {
+		trimmed = []byte(`{}`)
+	}
+	if !json.Valid(trimmed) {
+		return kernel.WrapError(kernel.ErrSchemaViolation, "validateNativeActuatorParams", "actuator parameters must be valid JSON")
+	}
+	if sp, ok := act.(kernel.ActuatorSchemaProvider); ok {
+		if schemaRaw := bytes.TrimSpace(sp.ParametersSchema()); len(schemaRaw) > 0 {
+			doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaRaw))
+			if err != nil {
+				return kernel.WrapError(kernel.ErrSchemaViolation, "validateNativeActuatorParams", "invalid actuator JSON schema")
+			}
+			c := jsonschema.NewCompiler()
+			c.DefaultDraft(jsonschema.Draft7)
+			c.UseLoader(offlineActuatorSchemaLoader{})
+			if err := c.AddResource("vraxter://local/actuator.json", doc); err != nil {
+				return kernel.WrapError(kernel.ErrSchemaViolation, "validateNativeActuatorParams", err.Error())
+			}
+			compiled, err := c.Compile("vraxter://local/actuator.json")
+			if err != nil {
+				return kernel.WrapError(kernel.ErrSchemaViolation, "validateNativeActuatorParams", err.Error())
+			}
+			inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(trimmed))
+			if err != nil {
+				return kernel.WrapError(kernel.ErrSchemaViolation, "validateNativeActuatorParams", err.Error())
+			}
+			if err := compiled.Validate(inst); err != nil {
+				return kernel.WrapError(kernel.ErrSchemaViolation, "validateNativeActuatorParams", "actuator parameter schema violation: "+err.Error())
+			}
+		}
+	}
+	if sv, ok := act.(kernel.ActuatorSemanticValidator); ok {
+		if err := sv.ValidateParameters(ctx, trimmed); err != nil {
+			return kernel.WrapError(kernel.ErrInvalidInput, "validateNativeActuatorParams", "actuator semantic guard rejected parameters: "+err.Error())
+		}
+	}
+	return nil
 }

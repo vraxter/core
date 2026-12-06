@@ -143,3 +143,16 @@ type Actuator interface {
 	Name() string
 	Execute(ctx context.Context, decision PolicyDecision, params json.RawMessage) (json.RawMessage, error)
 }
+
+// ActuatorSchemaProvider is an optional interface native actuators implement to
+// declare an offline Draft-07 JSON Schema enforced fail-closed before Execute.
+type ActuatorSchemaProvider interface {
+	ParametersSchema() json.RawMessage
+}
+
+// ActuatorSemanticValidator is an optional interface native actuators implement
+// to enforce semantic guards (operation allowlists, range/cardinality bounds,
+// dangerous-pattern checks) fail-closed before Execute.
+type ActuatorSemanticValidator interface {
+	ValidateParameters(ctx context.Context, params json.RawMessage) error
+}

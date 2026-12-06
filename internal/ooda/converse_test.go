@@ -176,7 +176,8 @@ func TestConverseStreamLiveTraceabilitySynthesisAndPlanFirstGate(t *testing.T) {
 		},
 		PredictHITL: gate.PredictRequiresHITL,
 		GetApproval: gate.GetApproval,
-		HashPlan:    storage.ComputePlanHash,
+		HashPlan:          storage.ComputePlanHash,
+		HashExecutionPlan: storage.ComputeExecutionPlanHash,
 	})
 	if err != nil {
 		t.Fatal(err)

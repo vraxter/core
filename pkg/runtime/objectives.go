@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"crypto/ed25519"
+	"errors"
+	"strings"
 
 	"github.com/vraxter/core/internal/capability"
 	"github.com/vraxter/core/internal/objective"
@@ -30,6 +32,7 @@ func (k *Kernel) initObjectiveEngine(pers persistenceBundle, wasmExec kernel.Act
 	k.objectiveEngine = objective.NewEngine(objective.Dependencies{
 		Store:         pers.objectiveStore,
 		OpStore:       pers.operationStore,
+		Idempotency:   pers.idempotencyStore,
 		Approvals:     pers.approvalStore,
 		Gate:          k.gate,
 		Ledger:        k.ledger,
@@ -98,9 +101,96 @@ func (k *Kernel) AbortObjective(ctx context.Context, principal kernel.Principal,
 }
 
 // ExportEvidenceBundle builds and signs a forensic EvidenceBundle for any
-// Objective state (completed, failed, aborted, or interrupted snapshot).
+// Objective state OR (fallback for A2-DIST-06) any OODA operation looked up by
+// operation_id, parent_event_id, or correlation_id.
 func (k *Kernel) ExportEvidenceBundle(ctx context.Context, principal kernel.Principal, objectiveID string) (kernel.EvidenceBundle, error) {
-	return k.objectiveEngine.ExportEvidence(ctx, principal, objectiveID)
+	ev, err := k.objectiveEngine.ExportEvidence(ctx, principal, objectiveID)
+	if err == nil || !errors.Is(err, kernel.ErrObjectiveNotFound) {
+		return ev, err
+	}
+	return k.exportOODAOperationEvidence(ctx, principal, objectiveID)
+}
+
+func (k *Kernel) exportOODAOperationEvidence(ctx context.Context, principal kernel.Principal, lookupID string) (kernel.EvidenceBundle, error) {
+	principal.Normalize()
+	if err := principal.Validate(); err != nil {
+		return kernel.EvidenceBundle{}, err
+	}
+	id := strings.TrimSpace(lookupID)
+	if id == "" || k.operationStore == nil {
+		return kernel.EvidenceBundle{}, kernel.WrapError(kernel.ErrObjectiveNotFound, "Kernel.ExportEvidenceBundle", lookupID)
+	}
+	var matched []kernel.OperationRecord
+	if op, err := k.operationStore.Get(ctx, principal.TenantID, principal.VerticalID, id); err == nil {
+		matched = append(matched, op)
+	} else {
+		ops, listErr := k.operationStore.List(ctx, kernel.OperationFilter{
+			TenantID:   principal.TenantID,
+			VerticalID: principal.VerticalID,
+			Limit:      500,
+		})
+		if listErr != nil {
+			return kernel.EvidenceBundle{}, listErr
+		}
+		for _, op := range ops {
+			if op.ParentEventID == id || op.CorrelationID == id || op.ProposalID == id {
+				matched = append(matched, op)
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return kernel.EvidenceBundle{}, kernel.WrapError(kernel.ErrObjectiveNotFound, "Kernel.ExportEvidenceBundle", lookupID)
+	}
+	first := matched[0]
+	status := kernel.ObjectiveCompleted
+	nodes := make([]kernel.WorkflowNodeRecord, 0, len(matched))
+	opMap := make(map[string]kernel.OperationRecord, len(matched))
+	dagNodes := make([]kernel.WorkflowNodeSpec, 0, len(matched))
+	for _, op := range matched {
+		opMap[op.OperationID] = op
+		nStatus := kernel.NodeSucceeded
+		if op.ExecutionState == kernel.ExecStateFailed {
+			nStatus = kernel.NodeFailed
+			status = kernel.ObjectiveFailed
+		} else if op.ReconciliationState == kernel.ReconcilePending {
+			nStatus = kernel.NodeIndeterminate
+			status = kernel.ObjectivePausedHITL
+		}
+		dagNodes = append(dagNodes, kernel.WorkflowNodeSpec{NodeID: op.OperationID, Target: op.Target, Capability: op.Target})
+		nodes = append(nodes, kernel.WorkflowNodeRecord{
+			ObjectiveID: id, PlanVersion: 1, NodeID: op.OperationID, TenantID: op.TenantID, VerticalID: op.VerticalID,
+			Status: nStatus, OperationID: op.OperationID, SkillVersion: op.SkillVersion, WASMSHA256: op.WASMSHA256,
+			Error: op.ErrorMessage, Attempts: 1, UpdatedAt: op.UpdatedAt,
+		})
+	}
+	_, seqTo, headHash := k.ledger.HeadStatus()
+	ev, err := objective.BuildAndSignEvidenceBundle(objective.EvidenceInput{
+		Objective: kernel.Objective{
+			ObjectiveID: id, TenantID: first.TenantID, VerticalID: first.VerticalID,
+			Title: "OODA Operation Evidence: " + first.Target, Goal: "OODA action " + first.Target,
+			RequestedBy: first.RequestedBy, Status: status, ActivePlanVersion: 1,
+			CreatedAt: first.CreatedAt, UpdatedAt: first.UpdatedAt,
+		},
+		Plans: []kernel.PlanVersion{{
+			ObjectiveID: id, PlanVersion: 1, TenantID: first.TenantID, VerticalID: first.VerticalID,
+			PlanHash: first.ActionHash, PlannerID: "ooda_pipeline", PlannerVersion: k.kernelVersion,
+			PolicyHash: first.PolicyHash, ExecutionContextHash: first.ExecutionContextHash, ConfigHash: first.ConfigHash,
+			DAG: kernel.WorkflowDAGSpec{Nodes: dagNodes}, WorkflowStatus: kernel.WorkflowCompleted, CreatedAt: first.CreatedAt,
+		}},
+		NodesByPlan:          map[int][]kernel.WorkflowNodeRecord{1: nodes},
+		Operations:           opMap,
+		KernelVersion:        k.kernelVersion,
+		ConfigHash:           first.ConfigHash,
+		PolicyHash:           first.PolicyHash,
+		ExecutionContextHash: first.ExecutionContextHash,
+		AuditSeqTo:           seqTo,
+		AuditHeadHash:        headHash,
+		SigningKey:           k.auditSignKey,
+		Now:                  k.clock().UTC(),
+		ExecutionKind:        "ooda_operation",
+		EventID:              first.ParentEventID,
+	})
+	return ev, err
 }
 
 // VerifyEvidenceBundle performs 100% offline Ed25519 + SHA-256 verification of

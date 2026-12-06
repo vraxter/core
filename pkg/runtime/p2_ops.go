@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/vraxter/core/internal/anchor"
@@ -17,6 +18,7 @@ import (
 	"github.com/vraxter/core/internal/observability"
 	"github.com/vraxter/core/internal/policy"
 	"github.com/vraxter/core/internal/verticalpkg"
+	"github.com/vraxter/core/pkg/config"
 	"github.com/vraxter/core/pkg/kernel"
 )
 
@@ -286,4 +288,27 @@ func SignApprovalObject(priv ed25519.PrivateKey, obj kernel.SignedApprovalObject
 // VerifySignedApproval verifies a P2.2 personal Ed25519 SignedApprovalObject.
 func VerifySignedApproval(obj kernel.SignedApprovalObject, ticket kernel.ApprovalTicket, approver kernel.Principal, pub ed25519.PublicKey, now time.Time) error {
 	return policy.VerifySignedApproval(obj, ticket, approver, pub, now)
+}
+
+func (k *Kernel) verifyProposalTrustAndRevocation(ctx context.Context, principal kernel.Principal, prop kernel.ConfigProposal, curCfg config.VerticalConfig) error {
+	if len(curCfg.Security.TrustedConfigPubKeys) > 0 {
+		pinned := false
+		for _, hexKey := range curCfg.Security.TrustedConfigPubKeys {
+			if strings.EqualFold(strings.TrimSpace(hexKey), strings.TrimSpace(prop.OfflineSignerPubKey)) {
+				pinned = true
+				break
+			}
+		}
+		if !pinned {
+			return kernel.WrapError(kernel.ErrConfigSignatureInvalid, "Kernel.ApplySignedConfigProposal", "proposal signer key is not in daemon trusted_config_pub_keys")
+		}
+	}
+	revoked, revErr := k.IsRevoked(ctx, principal.TenantID, principal.VerticalID, kernel.RevocationPublicKey, prop.OfflineSignerPubKey)
+	if revErr != nil {
+		return kernel.WrapError(kernel.ErrPermissionDenied, "Kernel.ApplySignedConfigProposal", "fail-closed revocation lookup error: "+revErr.Error())
+	}
+	if revoked {
+		return kernel.WrapError(kernel.ErrRevoked, "Kernel.ApplySignedConfigProposal", "config_admin signing key has been revoked")
+	}
+	return nil
 }

@@ -11,10 +11,11 @@ import (
 const subscriberBufferSize = 64
 
 type telemetrySub struct {
-	tenantID    string
-	verticalID  string
-	principalID string
-	ch          chan kernel.TelemetryEvent
+	tenantID        string
+	verticalID      string
+	principalID     string
+	origPrincipalID string
+	ch              chan kernel.TelemetryEvent
 }
 
 // TelemetryHub implements kernel.TelemetrySink and fans out OODA telemetry
@@ -73,7 +74,7 @@ func (h *TelemetryHub) SubscribePrincipal(tenantID, verticalID, principalID stri
 }
 
 // RevokePrincipal immediately closes and detaches all active telemetry streams
-// owned by principalID.
+// owned by or delegated through principalID (case-insensitive).
 func (h *TelemetryHub) RevokePrincipal(principalID string) int {
 	target := strings.TrimSpace(principalID)
 	if target == "" {
@@ -86,7 +87,7 @@ func (h *TelemetryHub) RevokePrincipal(principalID string) int {
 	}
 	closedCount := 0
 	for id, sub := range h.subs {
-		if sub.principalID == target {
+		if strings.EqualFold(sub.principalID, target) || (sub.origPrincipalID != "" && strings.EqualFold(sub.origPrincipalID, target)) {
 			close(sub.ch)
 			delete(h.subs, id)
 			closedCount++

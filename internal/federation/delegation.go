@@ -201,6 +201,39 @@ func CheckSkillAllowed(att kernel.DelegationAttenuation, skillName string, readO
 	return nil
 }
 
+// CheckSkillExecutionAllowed enforces all runtime attenuation dimensions on the
+// receiving node (action kind, network mode, secret_refs, and fuel ceiling).
+func CheckSkillExecutionAllowed(
+	att kernel.DelegationAttenuation,
+	skillName string,
+	readOnly bool,
+	actionKind kernel.ActionKind,
+	netMode kernel.NetworkMode,
+	secretRefs []string,
+	maxFuel uint64,
+) error {
+	if err := CheckSkillAllowed(att, skillName, readOnly); err != nil {
+		return err
+	}
+	if len(att.AllowedActionKinds) > 0 && !slices.Contains(att.AllowedActionKinds, actionKind) {
+		return kernel.WrapError(kernel.ErrDelegationEscalation, "CheckSkillExecutionAllowed", fmt.Sprintf("action_kind %q outside delegation allowed_action_kinds", actionKind))
+	}
+	if len(att.AllowedNetworkModes) > 0 && netMode != "" && !slices.Contains(att.AllowedNetworkModes, netMode) {
+		return kernel.WrapError(kernel.ErrDelegationEscalation, "CheckSkillExecutionAllowed", fmt.Sprintf("network_mode %q outside delegation allowed_network_modes", netMode))
+	}
+	if len(att.AllowedSecretRefs) > 0 {
+		for _, ref := range secretRefs {
+			if !slices.Contains(att.AllowedSecretRefs, ref) {
+				return kernel.WrapError(kernel.ErrDelegationEscalation, "CheckSkillExecutionAllowed", fmt.Sprintf("secret_ref %q outside delegation allowed_secret_refs", ref))
+			}
+		}
+	}
+	if att.MaxFuel > 0 && maxFuel > att.MaxFuel {
+		return kernel.WrapError(kernel.ErrDelegationEscalation, "CheckSkillExecutionAllowed", fmt.Sprintf("skill max_fuel %d exceeds delegation max_fuel %d", maxFuel, att.MaxFuel))
+	}
+	return nil
+}
+
 // SignReceipt canonically signs a DelegationReceipt with the recipient node's key.
 func SignReceipt(priv ed25519.PrivateKey, r kernel.DelegationReceipt) (kernel.DelegationReceipt, error) {
 	if len(priv) != ed25519.PrivateKeySize {

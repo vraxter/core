@@ -81,12 +81,28 @@ type CryptoConfig struct {
 	SandboxWorkDir    string `json:"sandbox_work_dir" yaml:"sandbox_work_dir"`
 }
 
+// ImpersonationConfig defines the explicit, default-deny contract under which
+// a local UDS principal (such as a colocated BFF) may attribute RPCs to another
+// RBAC-bound principal via x-vraxter-act-as. RoleSecurityAdmin alone never
+// grants impersonation authority.
+type ImpersonationConfig struct {
+	Enabled           bool          `json:"enabled" yaml:"enabled"`
+	AllowedDelegators []string      `json:"allowed_delegators,omitempty" yaml:"allowed_delegators,omitempty"`
+	AllowedTenants    []string      `json:"allowed_tenants,omitempty" yaml:"allowed_tenants,omitempty"`
+	AllowedVerticals  []string      `json:"allowed_verticals,omitempty" yaml:"allowed_verticals,omitempty"`
+	AllowedMethods    []string      `json:"allowed_methods,omitempty" yaml:"allowed_methods,omitempty"`
+	MaxRole           kernel.Role   `json:"max_role,omitempty" yaml:"max_role,omitempty"`
+	AllowMutations    *bool         `json:"allow_mutations,omitempty" yaml:"allow_mutations,omitempty"`
+	MaxTTL            time.Duration `json:"max_ttl,omitempty" yaml:"max_ttl,omitempty"`
+}
+
 // SecurityConfig aggregates all fail-closed security invariants for a vertical.
 type SecurityConfig struct {
 	AirgapMode           bool                   `json:"airgap_mode" yaml:"airgap_mode"`
 	RequireSignedConfig  bool                   `json:"require_signed_config" yaml:"require_signed_config"`
 	TrustedConfigPubKeys []string               `json:"trusted_config_pub_keys,omitempty" yaml:"trusted_config_pub_keys,omitempty"`
 	TrustedSkillPubKeys  []string               `json:"trusted_skill_pub_keys,omitempty" yaml:"trusted_skill_pub_keys,omitempty"`
+	Impersonation        ImpersonationConfig    `json:"impersonation,omitempty" yaml:"impersonation,omitempty"`
 	RBAC                 RBACConfig             `json:"rbac" yaml:"rbac"`
 	Policy               PolicyConfig           `json:"policy" yaml:"policy"`
 	Network              NetworkAllowlistConfig `json:"network" yaml:"network"`

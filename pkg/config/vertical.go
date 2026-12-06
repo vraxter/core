@@ -109,6 +109,7 @@ type CognitiveConfig struct {
 	MaxTokensPerCycle    int                  `json:"max_tokens_per_cycle,omitempty" yaml:"max_tokens_per_cycle,omitempty"`
 	TokenWindowBudget    int                  `json:"token_window_budget,omitempty" yaml:"token_window_budget,omitempty"`
 	TokenWindowDuration  time.Duration        `json:"token_window_duration,omitempty" yaml:"token_window_duration,omitempty"`
+	MaxCallsPerWindow    int                  `json:"max_calls_per_window,omitempty" yaml:"max_calls_per_window,omitempty"`
 	CircuitBreaker       CircuitBreakerConfig `json:"circuit_breaker,omitempty" yaml:"circuit_breaker,omitempty"`
 	VLLM                 VLLMConfig           `json:"vllm,omitempty" yaml:"vllm,omitempty"`
 }

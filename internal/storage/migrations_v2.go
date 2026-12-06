@@ -89,5 +89,40 @@ CREATE TABLE IF NOT EXISTS ledger_anchors (
 );
 `,
 		},
+		{
+			version: 9,
+			ddl: `
+ALTER TABLE approvals ADD COLUMN approver_pub_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE approvals ADD COLUMN approver_signature TEXT NOT NULL DEFAULT '';
+ALTER TABLE approvals ADD COLUMN signed_approval_json TEXT NOT NULL DEFAULT '';
+`,
+		},
+		{
+			version: 10,
+			ddl: `
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+	tenant_id       TEXT NOT NULL,
+	vertical_id     TEXT NOT NULL,
+	idempotency_key TEXT NOT NULL,
+	request_hash    TEXT NOT NULL,
+	objective_id    TEXT NOT NULL,
+	state           TEXT NOT NULL,
+	created_at      TEXT NOT NULL,
+	updated_at      TEXT NOT NULL,
+	PRIMARY KEY (tenant_id, vertical_id, idempotency_key)
+);
+CREATE TABLE IF NOT EXISTS event_dedup (
+	dedup_key   TEXT PRIMARY KEY,
+	expires_ns  INTEGER NOT NULL,
+	created_ns  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_event_dedup_exp ON event_dedup (expires_ns);
+ALTER TABLE workflow_nodes ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE audit_entries ADD COLUMN event_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN source TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN node_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit_entries ADD COLUMN originating_client TEXT NOT NULL DEFAULT '';
+`,
+		},
 	}
 }

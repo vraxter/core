@@ -40,9 +40,17 @@ type engineMetrics struct {
 	slowDropped  atomic.Int64
 }
 
+// EventDedupStore persists event deduplication leases across daemon restarts
+// with atomic Reserve -> Release semantics (A2-DIST-02).
+type EventDedupStore interface {
+	Reserve(ctx context.Context, dedupKey string, now, expiresAt time.Time) (duplicate bool, err error)
+	Release(ctx context.Context, dedupKey string) error
+}
+
 type ingressGuard struct {
 	maxPerSourcePerSec int
 	dedupWindow        time.Duration
+	dedupStore         EventDedupStore
 	syncSem            chan struct{}
 	syncWaitSem        chan struct{}
 
@@ -52,13 +60,14 @@ type ingressGuard struct {
 	seenOrder  []string
 }
 
-func newIngressGuard(maxSync, maxPerSource int, dedupWindow time.Duration) *ingressGuard {
+func newIngressGuard(maxSync, maxPerSource int, dedupWindow time.Duration, dedupStore EventDedupStore) *ingressGuard {
 	if maxSync <= 0 {
 		maxSync = defaultMaxSyncConcurrency
 	}
 	return &ingressGuard{
 		maxPerSourcePerSec: maxPerSource,
 		dedupWindow:        dedupWindow,
+		dedupStore:         dedupStore,
 		syncSem:            make(chan struct{}, maxSync),
 		syncWaitSem:        make(chan struct{}, maxSync*maxSyncWaitersMultiplier),
 		sourceHits:         make(map[string][]time.Time),
@@ -66,31 +75,20 @@ func newIngressGuard(maxSync, maxPerSource int, dedupWindow time.Duration) *ingr
 	}
 }
 
-// checkAndRecord enforces optional per-source rate limiting and bounded TTL
-// Event.ID deduplication. Returns (deduplicated, err).
-func (g *ingressGuard) checkAndRecord(ev kernel.Event) (bool, error) {
+// reserve enforces per-source rate limiting first (so rate-limited events never
+// poison the dedup cache), then atomically reserves Event.ID for dedupWindow.
+// Call release() if downstream queue/semaphore admission fails so retries are
+// never silently dropped.
+func (g *ingressGuard) reserve(ctx context.Context, ev kernel.Event) (bool, func(), error) {
+	noop := func() {}
 	if g == nil || (g.maxPerSourcePerSec <= 0 && g.dedupWindow <= 0) {
-		return false, nil
+		return false, noop, nil
 	}
 	now := time.Now().UTC()
-	g.mu.Lock()
-	defer g.mu.Unlock()
 
-	if g.dedupWindow > 0 {
-		dedupKey := ev.TenantID + "|" + ev.VerticalID + "|" + ev.ID
-		if exp, exists := g.seenIDs[dedupKey]; exists && now.Before(exp) {
-			return true, nil
-		}
-		if len(g.seenOrder) >= maxDedupCacheEntries {
-			evict := g.seenOrder[0]
-			g.seenOrder = g.seenOrder[1:]
-			delete(g.seenIDs, evict)
-		}
-		g.seenIDs[dedupKey] = now.Add(g.dedupWindow)
-		g.seenOrder = append(g.seenOrder, dedupKey)
-	}
-
+	// 1. Rate-limit check first so rejected events never enter dedup.
 	if g.maxPerSourcePerSec > 0 {
+		g.mu.Lock()
 		srcKey := ev.TenantID + "|" + ev.VerticalID + "|" + ev.Source
 		cutoff := now.Add(-time.Second)
 		hits := g.sourceHits[srcKey]
@@ -102,11 +100,71 @@ func (g *ingressGuard) checkAndRecord(ev kernel.Event) (bool, error) {
 		}
 		if len(keep) >= g.maxPerSourcePerSec {
 			g.sourceHits[srcKey] = keep
-			return false, kernel.WrapError(kernel.ErrRateLimited, "ingressGuard", "per-source event rate limit exceeded for "+ev.Source)
+			g.mu.Unlock()
+			return false, noop, kernel.WrapError(kernel.ErrRateLimited, "ingressGuard", "per-source event rate limit exceeded for "+ev.Source)
 		}
 		g.sourceHits[srcKey] = append(keep, now)
+		g.mu.Unlock()
 	}
-	return false, nil
+
+	if g.dedupWindow <= 0 {
+		return false, noop, nil
+	}
+	dedupKey := ev.TenantID + "|" + ev.VerticalID + "|" + ev.ID
+	exp := now.Add(g.dedupWindow)
+
+	if g.dedupStore != nil {
+		dup, err := g.dedupStore.Reserve(ctx, dedupKey, now, exp)
+		if err != nil {
+			return false, noop, err
+		}
+		if dup {
+			return true, noop, nil
+		}
+		var once sync.Once
+		return false, func() {
+			once.Do(func() { _ = g.dedupStore.Release(context.Background(), dedupKey) })
+		}, nil
+	}
+
+	g.mu.Lock()
+	if prevExp, exists := g.seenIDs[dedupKey]; exists && now.Before(prevExp) {
+		g.mu.Unlock()
+		return true, noop, nil
+	}
+	// Remove stale entry from order slice if refreshing an expired key so FIFO eviction stays accurate.
+	if _, exists := g.seenIDs[dedupKey]; exists {
+		g.removeSeenOrderLocked(dedupKey)
+	}
+	for len(g.seenOrder) >= maxDedupCacheEntries {
+		evict := g.seenOrder[0]
+		g.seenOrder = g.seenOrder[1:]
+		delete(g.seenIDs, evict)
+	}
+	g.seenIDs[dedupKey] = exp
+	g.seenOrder = append(g.seenOrder, dedupKey)
+	g.mu.Unlock()
+
+	var once sync.Once
+	return false, func() {
+		once.Do(func() {
+			g.mu.Lock()
+			if cur, ok := g.seenIDs[dedupKey]; ok && cur.Equal(exp) {
+				delete(g.seenIDs, dedupKey)
+				g.removeSeenOrderLocked(dedupKey)
+			}
+			g.mu.Unlock()
+		})
+	}, nil
+}
+
+func (g *ingressGuard) removeSeenOrderLocked(key string) {
+	for i, k := range g.seenOrder {
+		if k == key {
+			g.seenOrder = append(g.seenOrder[:i], g.seenOrder[i+1:]...)
+			return
+		}
+	}
 }
 
 func (g *ingressGuard) acquireSync(ctx context.Context) bool {

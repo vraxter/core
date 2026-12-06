@@ -592,7 +592,7 @@ func TestRuleEngineNegativeAndEdgeCases(t *testing.T) {
 			ID:         "rule-b",
 			EventKind:  "alert",
 			Expression: `true`,
-			ActionKind: kernel.ActionKindNativeActuator,
+			ActionKind: kernel.ActionKindWASMSkill,
 			Target:     "act-b",
 			Priority:   10,
 		},
@@ -1144,7 +1144,8 @@ func TestDualPathRouterNegativePlaybooksSessionsAndSlowPath(t *testing.T) {
 		{
 			ID: "esc-rule", EventKind: "alert", Expression: `true`,
 			ActionKind: kernel.ActionKindNativeActuator, Target: "missing-fast-act",
-			EscalateCognitive: true,
+			ParametersTemplate: json.RawMessage(`{"op":"esc"}`),
+			EscalateCognitive:  true,
 		},
 	})
 

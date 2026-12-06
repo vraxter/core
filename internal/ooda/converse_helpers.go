@@ -76,10 +76,6 @@ func (ce *ConverseEngine) buildExecutionPlan(
 		})
 	}
 
-	planHash, err := ce.cfg.HashPlan(steps)
-	if err != nil {
-		return kernel.ExecutionPlan{}, err
-	}
 	var hashes config.ConfigHashes
 	if ce.cfg.ContextHashes != nil {
 		stepTargets := make([]string, 0, len(steps))
@@ -93,14 +89,13 @@ func (ce *ConverseEngine) buildExecutionPlan(
 		summary = cogResp.AssistantMessage
 	}
 
-	return kernel.ExecutionPlan{
+	plan := kernel.ExecutionPlan{
 		PlanID:               planUUID.String(),
 		TenantID:             sess.TenantID,
 		VerticalID:           sess.VerticalID,
 		SessionID:            sess.SessionID,
 		TurnSeq:              turnSeq,
 		CorrelationID:        sess.CorrelationID,
-		PlanHash:             planHash,
 		PolicyHash:           hashes.PolicyHash,
 		ExecutionContextHash: hashes.ExecutionContextHash,
 		ConfigHash:           hashes.ConfigHash,
@@ -112,7 +107,18 @@ func (ce *ConverseEngine) buildExecutionPlan(
 		AssistantMessage:     cogResp.AssistantMessage,
 		Status:               kernel.PlanStatusPendingConfirmation,
 		CreatedAt:            ce.cfg.Clock().UTC(),
-	}, nil
+	}
+	var planHash string
+	if ce.cfg.HashExecutionPlan != nil {
+		planHash, err = ce.cfg.HashExecutionPlan(plan)
+	} else {
+		planHash, err = ce.cfg.HashPlan(steps)
+	}
+	if err != nil {
+		return kernel.ExecutionPlan{}, err
+	}
+	plan.PlanHash = planHash
+	return plan, nil
 }
 
 func shouldPauseForPlanApproval(mode kernel.PlanMode, plan kernel.ExecutionPlan) bool {

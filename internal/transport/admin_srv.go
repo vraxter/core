@@ -99,13 +99,20 @@ func (s *adminService) ApplySignedProposal(ctx context.Context, req *vraxterv1.A
 	if err := json.Unmarshal(req.GetProposalJson(), &prop); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid proposal_json")
 	}
-	trusted := make([]ed25519.PublicKey, 0, len(req.GetTrustedPubkeyHex()))
-	for _, h := range req.GetTrustedPubkeyHex() {
-		rawKey, err := hex.DecodeString(strings.TrimSpace(h))
-		if err != nil || len(rawKey) != ed25519.PublicKeySize {
-			return nil, status.Error(codes.InvalidArgument, "invalid trusted_pubkey_hex")
+	// SECURITY (A2-SEC-01): Never trust caller-supplied TrustedPubkeyHex.
+	// Always verify offline-signed config proposals strictly against the
+	// daemon's configured TrustedConfigPubKeys trust store.
+	cfg := s.backend.Config()
+	trusted := make([]ed25519.PublicKey, 0, len(cfg.Security.TrustedConfigPubKeys))
+	for _, h := range cfg.Security.TrustedConfigPubKeys {
+		rawKey, decErr := hex.DecodeString(strings.TrimSpace(h))
+		if decErr != nil || len(rawKey) != ed25519.PublicKeySize {
+			return nil, status.Error(codes.FailedPrecondition, "daemon trusted_config_pub_keys contains an invalid Ed25519 key")
 		}
 		trusted = append(trusted, ed25519.PublicKey(rawKey))
+	}
+	if len(trusted) == 0 {
+		return nil, status.Error(codes.FailedPrecondition, "daemon has no trusted_config_pub_keys configured")
 	}
 	rec, err := s.backend.ApplySignedConfigProposal(ctx, scopedPrincipal(id, tenant, vertical), prop, trusted)
 	if err != nil {

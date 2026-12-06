@@ -38,9 +38,10 @@ func BuildSentinelConfig(storageDir string, tenantID string, cfgPub, skillPub ed
 				ID:         "auto-isolate-imds-probe",
 				EventKind:  "imds_probe",
 				Expression: `event.payload.severity == "critical"`,
-				ActionKind: kernel.ActionKindNativeActuator,
-				Target:     "isolate-workload",
-				Priority:   100,
+				ActionKind:         kernel.ActionKindNativeActuator,
+				Target:             "isolate-workload",
+				ParametersTemplate: json.RawMessage(`{"action":"isolate","reason":"imds_probe"}`),
+				Priority:           100,
 			},
 			{
 				ID:         "hitl-wasm-containment",

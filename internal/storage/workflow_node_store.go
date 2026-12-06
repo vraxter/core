@@ -141,3 +141,89 @@ FROM workflow_nodes WHERE status = ?`, string(kernel.NodeRunning))
 	}
 	return len(affected), nil
 }
+
+// ClaimWorkflowNodeForRun atomically transitions a workflow node from
+// ('pending', 'ready') -> 'running' inside BEGIN IMMEDIATE using SQLite CAS.
+// Returns claimed=false if another concurrent ResumeObjective/worker already claimed it.
+func (s *ObjectiveStore) ClaimWorkflowNodeForRun(ctx context.Context, rec kernel.WorkflowNodeRecord) (bool, error) {
+	rec.TenantID = kernel.NormalizeTenantID(rec.TenantID)
+	rec.Status = kernel.NodeRunning
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return false, err
+	}
+	ct, kv, err := s.cipher.Encrypt("workflow_nodes", "node_ciphertext", nodeRowID(rec.TenantID, rec.VerticalID, rec.ObjectiveID, rec.PlanVersion, rec.NodeID), raw)
+	if err != nil {
+		return false, err
+	}
+	var claimed bool
+	err = s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+UPDATE workflow_nodes
+SET status = ?, attempt = attempt + 1, operation_id = ?, key_version = ?, node_ciphertext = ?, updated_at = ?
+WHERE objective_id = ? AND plan_version = ? AND node_id = ? AND tenant_id = ? AND vertical_id = ?
+  AND status IN (?, ?)`,
+			string(kernel.NodeRunning), rec.OperationID, kv, ct, rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			rec.ObjectiveID, rec.PlanVersion, rec.NodeID, rec.TenantID, rec.VerticalID,
+			string(kernel.NodePending), string(kernel.NodeReady),
+		)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		claimed = n == 1
+		return nil
+	})
+	return claimed, err
+}
+
+// CommitNodeAndOperationAtomic updates both operations and workflow_nodes in a
+// single BEGIN IMMEDIATE SQLite transaction so a crash cannot leave OpStore
+// completed while workflow_nodes remains running/indeterminate.
+func (s *ObjectiveStore) CommitNodeAndOperationAtomic(ctx context.Context, opRec kernel.OperationRecord, nodeRec kernel.WorkflowNodeRecord) error {
+	opRec.Normalize()
+	if opRec.UpdatedAt.IsZero() {
+		opRec.UpdatedAt = time.Now().UTC()
+	}
+	opRaw, err := json.Marshal(opRec)
+	if err != nil {
+		return kernel.WrapError(kernel.ErrCryptoFailure, "CommitNodeAndOperationAtomic", err.Error())
+	}
+	opCT, opKV, err := s.cipher.Encrypt(operationTableName, "record", opRowID(opRec.TenantID, opRec.VerticalID, opRec.OperationID), opRaw)
+	if err != nil {
+		return err
+	}
+
+	nodeRec.TenantID = kernel.NormalizeTenantID(nodeRec.TenantID)
+	nodeRaw, err := json.Marshal(nodeRec)
+	if err != nil {
+		return err
+	}
+	nodeCT, nodeKV, err := s.cipher.Encrypt("workflow_nodes", "node_ciphertext", nodeRowID(nodeRec.TenantID, nodeRec.VerticalID, nodeRec.ObjectiveID, nodeRec.PlanVersion, nodeRec.NodeID), nodeRaw)
+	if err != nil {
+		return err
+	}
+
+	return s.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `
+UPDATE operations
+SET authorization_state = ?, execution_state = ?, external_effect_state = ?, reconciliation_state = ?,
+    key_version = ?, record_ciphertext = ?, updated_at = ?
+WHERE operation_id = ? AND tenant_id = ? AND vertical_id = ?`,
+			string(opRec.AuthorizationState), string(opRec.ExecutionState), string(opRec.ExternalEffectState), string(opRec.ReconciliationState),
+			opKV, opCT, opRec.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			opRec.OperationID, opRec.TenantID, opRec.VerticalID,
+		); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `
+INSERT INTO workflow_nodes (objective_id, plan_version, node_id, tenant_id, vertical_id, status, operation_id, key_version, node_ciphertext, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(objective_id, plan_version, node_id) DO UPDATE SET
+	status = excluded.status, operation_id = excluded.operation_id, key_version = excluded.key_version, node_ciphertext = excluded.node_ciphertext, updated_at = excluded.updated_at`,
+			nodeRec.ObjectiveID, nodeRec.PlanVersion, nodeRec.NodeID, nodeRec.TenantID, nodeRec.VerticalID,
+			string(nodeRec.Status), nodeRec.OperationID, nodeKV, nodeCT, nodeRec.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		)
+		return err
+	})
+}

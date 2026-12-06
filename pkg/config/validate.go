@@ -120,6 +120,9 @@ func validateFastPathRules(rules []FastPathRuleConfig) error {
 			if target == "" || target == "*" {
 				return kernel.WrapError(kernel.ErrInvalidConfig, "validateFastPathRules", "explicit non-wildcard target required on rule "+id)
 			}
+			if r.ActionKind == kernel.ActionKindNativeActuator && len(strings.TrimSpace(string(r.ParametersTemplate))) == 0 {
+				return kernel.WrapError(kernel.ErrInvalidConfig, "validateFastPathRules", "native_actuator fast-path rule requires explicit parameters_template: "+id)
+			}
 		}
 		if len(r.ParametersTemplate) > 0 && !json.Valid(r.ParametersTemplate) {
 			return kernel.WrapError(kernel.ErrInvalidConfig, "validateFastPathRules", "parameters_template must be valid JSON on rule "+id)

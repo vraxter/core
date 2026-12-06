@@ -51,6 +51,8 @@ type persistenceBundle struct {
 	approvalStore  *storage.ApprovalStore
 	operationStore     *storage.OperationStore
 	objectiveStore     *storage.ObjectiveStore
+	idempotencyStore   *storage.IdempotencyStore
+	dedupStore         *storage.EventDedupStore
 	revocationStore    *storage.RevocationStore
 	configHistoryStore *storage.ConfigHistoryStore
 	sessionStore       *storage.SessionStore
@@ -233,6 +235,8 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 		return persistenceBundle{}, err
 	}
 	objectiveStore := storage.NewObjectiveStore(db, fieldCipher)
+	idempotencyStore := storage.NewIdempotencyStore(db)
+	dedupStore := storage.NewEventDedupStore(db)
 	revocationStore := storage.NewRevocationStore(db)
 	configHistoryStore := storage.NewConfigHistoryStore(db, fieldCipher)
 
@@ -244,6 +248,8 @@ func (b *Builder) initPersistence(ctx context.Context, cfg config.VerticalConfig
 		approvalStore:      approvalStore,
 		operationStore:     operationStore,
 		objectiveStore:     objectiveStore,
+		idempotencyStore:   idempotencyStore,
+		dedupStore:         dedupStore,
 		revocationStore:    revocationStore,
 		configHistoryStore: configHistoryStore,
 		sessionStore:       sessionStore,

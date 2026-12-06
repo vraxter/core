@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/vraxter/core/internal/netshield"
@@ -37,27 +38,33 @@ func (g *GuardedDecider) Decide(ctx context.Context, req kernel.CognitiveRequest
 	tenantID := kernel.NormalizeTenantID(req.TenantID)
 	req.TenantID = tenantID
 
-	var resID uint64
+	var (
+		resID     uint64
+		committed bool
+		resp      kernel.CognitiveResponse
+		err       error
+	)
 	if g.budget != nil {
-		cappedMax, id, err := g.budget.ReserveBeforeCall(tenantID, req.VerticalID, req.MaxTokens)
-		if err != nil {
-			return kernel.CognitiveResponse{}, err
+		cappedMax, id, bErr := g.budget.ReserveBeforeCall(tenantID, req.VerticalID, req.MaxTokens)
+		if bErr != nil {
+			return kernel.CognitiveResponse{}, bErr
 		}
 		req.MaxTokens = cappedMax
 		resID = id
+		// Panic-safe reservation cleanup: never leak budget slots if inner panics.
+		defer func() {
+			if !committed {
+				g.budget.CommitReservation(tenantID, req.VerticalID, resID, kernel.TokenUsage{}, false)
+			}
+		}()
 	}
 
-	var resp kernel.CognitiveResponse
 	callFn := func(callCtx context.Context) error {
-		out, err := g.inner.Decide(callCtx, req)
-		if err != nil {
-			return err
-		}
+		out, callErr := g.inner.Decide(callCtx, req)
 		resp = out
-		return nil
+		return callErr
 	}
 
-	var err error
 	if g.breaker != nil {
 		err = g.breaker.Execute(ctx, tenantID, req.VerticalID, g.provider, callFn)
 	} else {
@@ -65,13 +72,26 @@ func (g *GuardedDecider) Decide(ctx context.Context, req kernel.CognitiveRequest
 	}
 	if err != nil {
 		if g.budget != nil {
-			g.budget.CommitReservation(tenantID, req.VerticalID, resID, kernel.TokenUsage{}, false)
+			// When upstream LLM returned an output that failed local schema
+			// validation (ErrCognitiveInvalidOutput), tokens were already billed
+			// upstream so charge actual or reserved tokens instead of refunding.
+			if errors.Is(err, kernel.ErrCognitiveInvalidOutput) {
+				charge := resp.Usage
+				if charge.TotalTokens <= 0 && charge.PromptTokens+charge.CompletionTokens <= 0 {
+					charge.TotalTokens = req.MaxTokens
+				}
+				g.budget.CommitReservation(tenantID, req.VerticalID, resID, charge, true)
+			} else {
+				g.budget.CommitReservation(tenantID, req.VerticalID, resID, kernel.TokenUsage{}, false)
+			}
+			committed = true
 		}
 		return kernel.CognitiveResponse{}, err
 	}
 
 	if g.budget != nil {
 		g.budget.CommitReservation(tenantID, req.VerticalID, resID, resp.Usage, true)
+		committed = true
 	}
 	return resp, nil
 }
@@ -116,10 +136,13 @@ func NewDeciderFromConfig(
 		return nil, err
 	}
 
-	maxCalls := 64
-	if cfg.MaxTokensPerCycle > 0 && cfg.TokenWindowBudget > 0 {
-		if derived := (cfg.TokenWindowBudget / cfg.MaxTokensPerCycle) * 4; derived > maxCalls {
-			maxCalls = derived
+	maxCalls := cfg.MaxCallsPerWindow
+	if maxCalls <= 0 {
+		maxCalls = 64
+		if cfg.MaxTokensPerCycle > 0 && cfg.TokenWindowBudget > 0 {
+			if derived := (cfg.TokenWindowBudget / cfg.MaxTokensPerCycle) * 4; derived > maxCalls {
+				maxCalls = derived
+			}
 		}
 	}
 	budget, err := NewTokenBudget(BudgetConfig{

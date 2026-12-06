@@ -62,7 +62,11 @@ func (p *ExecutionPipeline) enrichAuditEntry(in kernel.AuditEntryInput, prov Pro
 	in.SkillVersion = prov.SkillVersion
 	in.WASMSHA256 = prov.WASMSHA256
 	if in.RequestedBy == "" {
-		in.RequestedBy = principal.ID
+		if strings.TrimSpace(decision.RequestedBy) != "" {
+			in.RequestedBy = strings.TrimSpace(decision.RequestedBy)
+		} else {
+			in.RequestedBy = principal.ID
+		}
 	}
 	if decision.ApprovalID != "" && in.ApprovedBy == "" {
 		in.ApprovedBy = decision.PrincipalID
@@ -97,7 +101,7 @@ func (p *ExecutionPipeline) beginOperation(
 		SkillVersion:         prov.SkillVersion,
 		WASMSHA256:           prov.WASMSHA256,
 		ActionHash:           decision.ActionHash,
-		RequestedBy:          principal.ID,
+		RequestedBy:          firstNonEmptyStr(decision.RequestedBy, principal.ID),
 		ConfigHash:           prov.ConfigHash,
 		PolicyHash:           prov.PolicyHash,
 		ExecutionContextHash: prov.ExecutionContextHash,
@@ -161,4 +165,11 @@ func (p *ExecutionPipeline) finishOperation(ctx context.Context, rec *kernel.Ope
 		}
 	}
 	_ = p.operations.Update(ctx, *rec)
+}
+
+func firstNonEmptyStr(primary, fallback string) string {
+	if s := strings.TrimSpace(primary); s != "" {
+		return s
+	}
+	return strings.TrimSpace(fallback)
 }

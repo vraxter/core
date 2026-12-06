@@ -85,13 +85,16 @@ func (s *sessionService) ResolvePlan(req *vraxterv1.ResolvePlanRequest, stream v
 
 	var sendErr error
 	_, err = s.backend.ResolvePlan(ctx, kernel.ResolvePlanRequest{
-		TenantID:   tenant,
-		VerticalID: vertical,
-		SessionID:  req.GetSessionId(),
-		PlanID:     req.GetPlanId(),
-		Principal:  p,
-		Role:       p.Role,
-		Approved:   req.GetApproved(),
+		TenantID:                     tenant,
+		VerticalID:                   vertical,
+		SessionID:                    req.GetSessionId(),
+		PlanID:                       req.GetPlanId(),
+		ExpectedPlanHash:             firstHeaderMD(ctx, "x-vraxter-expected-plan-hash"),
+		ExpectedPolicyHash:           firstHeaderMD(ctx, "x-vraxter-expected-policy-hash"),
+		ExpectedExecutionContextHash: firstHeaderMD(ctx, "x-vraxter-expected-exec-context-hash"),
+		Principal:                    p,
+		Role:                         p.Role,
+		Approved:                     req.GetApproved(),
 	}, func(ev kernel.ConverseProgressEvent) {
 		if sendErr != nil {
 			return

@@ -159,23 +159,51 @@ type rawProposalItem struct {
 }
 
 // StrictSchemaValidator validates raw cognitive JSON outputs strictly offline
-// against DecisionJSONSchema and cross-checks every proposal against the
-// request's advertised AvailableTargets and parameter schemas.
+// against the strictest DecisionJSONSchemaFor(req) and cross-checks every
+// proposal against the request's advertised AvailableTargets and parameter schemas.
 type StrictSchemaValidator struct {
-	schema *jsonschema.Schema
+	schema            *jsonschema.Schema
+	interactiveSchema *jsonschema.Schema
+	synthesisSchema   *jsonschema.Schema
 }
 
-// NewStrictSchemaValidator compiles DecisionJSONSchema strictly offline.
+// NewStrictSchemaValidator compiles baseline, interactive, and synthesis
+// (proposals maxItems=0) DecisionJSONSchemas strictly offline.
 func NewStrictSchemaValidator() (*StrictSchemaValidator, error) {
-	raw, err := json.Marshal(DecisionJSONSchema())
-	if err != nil {
-		return nil, kernel.WrapError(kernel.ErrSchemaViolation, "NewStrictSchemaValidator", "marshal decision schema failed")
+	compileMap := func(m map[string]any) (*jsonschema.Schema, error) {
+		raw, err := json.Marshal(m)
+		if err != nil {
+			return nil, kernel.WrapError(kernel.ErrSchemaViolation, "NewStrictSchemaValidator", "marshal decision schema failed")
+		}
+		return compileOfflineSchema(raw)
 	}
-	compiled, err := compileOfflineSchema(raw)
+	base, err := compileMap(buildDecisionJSONSchema(false, false))
 	if err != nil {
 		return nil, err
 	}
-	return &StrictSchemaValidator{schema: compiled}, nil
+	inter, err := compileMap(buildDecisionJSONSchema(false, true))
+	if err != nil {
+		return nil, err
+	}
+	synth, err := compileMap(buildDecisionJSONSchema(true, true))
+	if err != nil {
+		return nil, err
+	}
+	return &StrictSchemaValidator{
+		schema:            base,
+		interactiveSchema: inter,
+		synthesisSchema:   synth,
+	}, nil
+}
+
+func (v *StrictSchemaValidator) schemaFor(req kernel.CognitiveRequest) *jsonschema.Schema {
+	if len(req.SynthesisResults) > 0 && len(req.AvailableTargets) == 0 && v.synthesisSchema != nil {
+		return v.synthesisSchema
+	}
+	if req.Event.Kind == "converse_message" && v.interactiveSchema != nil {
+		return v.interactiveSchema
+	}
+	return v.schema
 }
 
 // ParseAndValidate strictly parses rawJSON and returns validated ActionProposals.
@@ -200,7 +228,7 @@ func (v *StrictSchemaValidator) ParseAndValidateDecision(rawJSON []byte, req ker
 	if err != nil {
 		return ParsedDecision{}, kernel.WrapError(kernel.ErrCognitiveInvalidOutput, "StrictSchemaValidator", "failed decoding JSON output")
 	}
-	if err := v.schema.Validate(inst); err != nil {
+	if err := v.schemaFor(req).Validate(inst); err != nil {
 		return ParsedDecision{}, kernel.WrapError(kernel.ErrCognitiveInvalidOutput, "StrictSchemaValidator", "schema violation: "+err.Error())
 	}
 

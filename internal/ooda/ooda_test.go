@@ -218,12 +218,13 @@ func TestAdversarialCognitiveFailureNeverDegradesFastPath(t *testing.T) {
 	re := ooda.NewRuleEngine()
 	if err := re.RegisterVertical("acme", "sentinel", []config.FastPathRuleConfig{
 		{
-			ID:                "contain-and-escalate",
-			EventKind:         "intrusion",
-			Expression:        `event.payload.critical == true`,
-			ActionKind:        kernel.ActionKindNativeActuator,
-			Target:            "fast-contain",
-			EscalateCognitive: true,
+			ID:                 "contain-and-escalate",
+			EventKind:          "intrusion",
+			Expression:         `event.payload.critical == true`,
+			ActionKind:         kernel.ActionKindNativeActuator,
+			Target:             "fast-contain",
+			ParametersTemplate: json.RawMessage(`{"action":"contain"}`),
+			EscalateCognitive:  true,
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -300,7 +301,7 @@ func TestEngineEventSourceAndGracefulShutdown(t *testing.T) {
 	proj, _ := ooda.NewBoundedProjector(config.StateLimitsConfig{MaxEntities: 16, MaxRecentEvents: 16, MaxEntityBytes: 256})
 	re := ooda.NewRuleEngine()
 	_ = re.RegisterVertical("acme", "sentinel", []config.FastPathRuleConfig{
-		{ID: "r1", EventKind: "ping", Expression: `true`, ActionKind: kernel.ActionKindNativeActuator, Target: "echo-act"},
+		{ID: "r1", EventKind: "ping", Expression: `true`, ActionKind: kernel.ActionKindNativeActuator, Target: "echo-act", ParametersTemplate: json.RawMessage(`{"ping":true}`)},
 	})
 	router, _ := ooda.NewDualPathRouter(proj, re, pipeline)
 	engine, _ := ooda.NewEngine(router, ooda.EngineConfig{FastQueueSize: 16, SlowQueueSize: 8, FastWorkers: 2, SlowWorkers: 1})

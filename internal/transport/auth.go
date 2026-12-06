@@ -16,13 +16,16 @@ type peerIdentityKey struct{}
 // PeerIdentity represents the cryptographically or kernel-verified caller
 // attached to a gRPC connection or RPC context.
 type PeerIdentity struct {
-	Principal      kernel.Principal
-	AllowedTenants []string
-	UID            uint32
-	GID            uint32
-	PID            int32
-	WindowsSID     string
-	CertSerial     string
+	Principal       kernel.Principal
+	OrigPrincipalID string
+	OrigRole        kernel.Role
+	OrigAuthMethod  string
+	AllowedTenants  []string
+	UID             uint32
+	GID             uint32
+	PID             int32
+	WindowsSID      string
+	CertSerial      string
 }
 
 // CanAccessTenant reports whether the caller is authorized for tenantID.

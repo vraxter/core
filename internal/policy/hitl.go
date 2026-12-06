@@ -188,8 +188,16 @@ func (m *HITLManager) ResolveApproval(ctx context.Context, req kernel.ApprovalRe
 
 	now := m.clock().UTC()
 	var expiredDuringCheck bool
+	var sigEvidence storage.ApprovalSignatureEvidence
+	if req.SignedApproval != nil {
+		sigEvidence.ApproverPubKey = strings.TrimSpace(req.SignedApproval.SignerPubKey)
+		sigEvidence.ApproverSignature = strings.TrimSpace(req.SignedApproval.Signature)
+		if rawSigned, mErr := json.Marshal(req.SignedApproval); mErr == nil {
+			sigEvidence.SignedApprovalJSON = string(rawSigned)
+		}
+	}
 
-	updated, err := m.store.ResolveAtomic(ctx, tenantID, verticalID, req.ApprovalID, now, func(ticket kernel.ApprovalTicket) (kernel.ApprovalState, string, string, error) {
+	updated, err := m.store.ResolveAtomicWithEvidence(ctx, tenantID, verticalID, req.ApprovalID, now, sigEvidence, func(ticket kernel.ApprovalTicket) (kernel.ApprovalState, string, string, error) {
 		switch ticket.State {
 		case kernel.ApprovalStateExpired:
 			return "", "", "", kernel.WrapError(kernel.ErrApprovalExpired, "HITLManager.ResolveApproval", "approval ticket already expired")
@@ -255,6 +263,7 @@ func (m *HITLManager) ResolveApproval(ctx context.Context, req kernel.ApprovalRe
 		TenantID:    updated.TenantID,
 		VerticalID:  updated.VerticalID,
 		PrincipalID: req.Approver.ID,
+		RequestedBy: updated.RequestedBy,
 		Effect:      kernel.EffectAllow,
 		Allowed:     true,
 		ApprovalID:  updated.ApprovalID,

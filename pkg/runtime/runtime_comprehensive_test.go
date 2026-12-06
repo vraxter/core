@@ -95,11 +95,12 @@ func makeInMemoryConfig(skillPub ed25519.PublicKey) config.VerticalConfig {
 		},
 		FastPathRules: []config.FastPathRuleConfig{
 			{
-				ID:         "auto-act",
-				EventKind:  "ping",
-				Expression: `event.payload.action == "go"`,
-				ActionKind: kernel.ActionKindNativeActuator,
-				Target:     "echo-act",
+				ID:                 "auto-act",
+				EventKind:          "ping",
+				Expression:         `event.payload.action == "go"`,
+				ActionKind:         kernel.ActionKindNativeActuator,
+				Target:             "echo-act",
+				ParametersTemplate: json.RawMessage(`{"action":"go"}`),
 			},
 			{
 				ID:         "hitl-wasm",

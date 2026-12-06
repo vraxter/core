@@ -310,11 +310,10 @@ func (k *Kernel) ApplySignedConfigProposal(ctx context.Context, principal kernel
 	if !crypto.VerifyWithTrustedKeys(trustedConfigPubKeys, canon, sigBytes) {
 		return kernel.ConfigVersionRecord{}, kernel.WrapError(kernel.ErrConfigSignatureInvalid, "Kernel.ApplySignedConfigProposal", "offline config_admin signature invalid")
 	}
-	// Check if signer pubkey has been revoked!
-	if revoked, _ := k.IsRevoked(ctx, principal.TenantID, principal.VerticalID, kernel.RevocationPublicKey, prop.OfflineSignerPubKey); revoked {
-		return kernel.ConfigVersionRecord{}, kernel.WrapError(kernel.ErrRevoked, "Kernel.ApplySignedConfigProposal", "config_admin signing key has been revoked")
-	}
 	curCfg := k.Config()
+	if err := k.verifyProposalTrustAndRevocation(ctx, principal, prop, curCfg); err != nil {
+		return kernel.ConfigVersionRecord{}, err
+	}
 	curHash, _ := config.ComputeConfigHash(curCfg)
 	if prop.BaseConfigHash != "" && curHash != prop.BaseConfigHash {
 		return kernel.ConfigVersionRecord{}, kernel.WrapError(kernel.ErrInvalidInput, "Kernel.ApplySignedConfigProposal", "base_config_hash mismatch (concurrent config change)")

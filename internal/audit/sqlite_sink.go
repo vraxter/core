@@ -25,47 +25,24 @@ func NewSQLiteSink(db *storage.DB) (*SQLiteSink, error) {
 	return &SQLiteSink{db: db}, nil
 }
 
-// InsertTx writes entry inside an active serialized WriteTx.
-func (s *SQLiteSink) InsertTx(ctx context.Context, tx *sql.Tx, entry kernel.AuditEntry) error {
-	const q = `
-INSERT INTO audit_entries (
-	seq, id, timestamp_ns, prev_hash, entry_hash, signature,
+const auditSelectCols = `seq, id, timestamp_ns, prev_hash, entry_hash, signature,
 	tenant_id, vertical_id, principal_id, principal_role,
 	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id,
 	config_hash, policy_hash, execution_context_hash, kernel_version,
 	objective_id, plan_hash, requested_by, approved_by, skill_version, wasm_sha256,
-	summary, payload_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	event_id, source, node_id, originating_client, summary, payload_json`
+
+// InsertTx writes entry inside an active serialized WriteTx.
+func (s *SQLiteSink) InsertTx(ctx context.Context, tx *sql.Tx, entry kernel.AuditEntry) error {
+	const q = `INSERT INTO audit_entries (` + auditSelectCols + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	_, err := tx.ExecContext(
 		ctx, q,
-		entry.Seq,
-		entry.ID,
-		entry.Timestamp.UTC().UnixNano(),
-		entry.PrevHash,
-		entry.EntryHash,
-		entry.Signature,
-		entry.TenantID,
-		entry.VerticalID,
-		entry.PrincipalID,
-		string(entry.PrincipalRole),
-		string(entry.Kind),
-		entry.DecisionID,
-		entry.ApprovalID,
-		entry.ActionHash,
-		entry.ParentEventID,
-		entry.CorrelationID,
-		entry.ConfigHash,
-		entry.PolicyHash,
-		entry.ExecutionContextHash,
-		entry.KernelVersion,
-		entry.ObjectiveID,
-		entry.PlanHash,
-		entry.RequestedBy,
-		entry.ApprovedBy,
-		entry.SkillVersion,
-		entry.WASMSHA256,
-		entry.Summary,
-		string(entry.Payload),
+		entry.Seq, entry.ID, entry.Timestamp.UTC().UnixNano(), entry.PrevHash, entry.EntryHash, entry.Signature,
+		entry.TenantID, entry.VerticalID, entry.PrincipalID, string(entry.PrincipalRole),
+		string(entry.Kind), entry.DecisionID, entry.ApprovalID, entry.ActionHash, entry.ParentEventID, entry.CorrelationID,
+		entry.ConfigHash, entry.PolicyHash, entry.ExecutionContextHash, entry.KernelVersion,
+		entry.ObjectiveID, entry.PlanHash, entry.RequestedBy, entry.ApprovedBy, entry.SkillVersion, entry.WASMSHA256,
+		entry.EventID, entry.Source, entry.NodeID, entry.OriginatingClient, entry.Summary, string(entry.Payload),
 	)
 	if err != nil {
 		return fmt.Errorf("insert audit entry seq=%d: %w", entry.Seq, err)
@@ -108,13 +85,7 @@ func (s *SQLiteSink) Query(ctx context.Context, filter kernel.AuditFilter) ([]ke
 	}
 
 	var qb strings.Builder
-	qb.WriteString(`SELECT seq, id, timestamp_ns, prev_hash, entry_hash, signature,
-	tenant_id, vertical_id, principal_id, principal_role,
-	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id,
-	config_hash, policy_hash, execution_context_hash, kernel_version,
-	objective_id, plan_hash, requested_by, approved_by, skill_version, wasm_sha256,
-	summary, payload_json
-FROM audit_entries`)
+	qb.WriteString("SELECT " + auditSelectCols + " FROM audit_entries")
 	if len(clauses) > 0 {
 		qb.WriteString(" WHERE ")
 		qb.WriteString(strings.Join(clauses, " AND "))
@@ -133,18 +104,28 @@ func (s *SQLiteSink) ReadAll(ctx context.Context) ([]kernel.AuditEntry, error) {
 	return ReadAllFromSQL(ctx, s.db.SQL())
 }
 
+// ReadUpToSeq returns every audit entry with seq <= maxSeq ordered by seq ASC
+// so live snapshot verification never observes uncommitted/newer writes past maxSeq.
+func (s *SQLiteSink) ReadUpToSeq(ctx context.Context, maxSeq uint64) ([]kernel.AuditEntry, error) {
+	return queryEntriesFromSQL(ctx, s.db.SQL(), "SELECT "+auditSelectCols+" FROM audit_entries WHERE seq <= ? ORDER BY seq ASC", maxSeq)
+}
+
+// MaxSeq returns the highest sequence number currently committed in SQLite.
+func (s *SQLiteSink) MaxSeq(ctx context.Context) (uint64, error) {
+	var maxSeq sql.NullInt64
+	if err := s.db.SQL().QueryRowContext(ctx, `SELECT MAX(seq) FROM audit_entries`).Scan(&maxSeq); err != nil {
+		return 0, fmt.Errorf("query max audit seq: %w", err)
+	}
+	if !maxSeq.Valid || maxSeq.Int64 <= 0 {
+		return 0, nil
+	}
+	return uint64(maxSeq.Int64), nil
+}
+
 // ReadAllFromSQL reads all audit entries from any *sql.DB (including read-only
 // offline handles opened by VerifyOffline).
 func ReadAllFromSQL(ctx context.Context, sqlDB *sql.DB) ([]kernel.AuditEntry, error) {
-	const q = `SELECT seq, id, timestamp_ns, prev_hash, entry_hash, signature,
-	tenant_id, vertical_id, principal_id, principal_role,
-	kind, decision_id, approval_id, action_hash, parent_event_id, correlation_id,
-	config_hash, policy_hash, execution_context_hash, kernel_version,
-	objective_id, plan_hash, requested_by, approved_by, skill_version, wasm_sha256,
-	summary, payload_json
-FROM audit_entries
-ORDER BY seq ASC`
-	return queryEntriesFromSQL(ctx, sqlDB, q)
+	return queryEntriesFromSQL(ctx, sqlDB, "SELECT "+auditSelectCols+" FROM audit_entries ORDER BY seq ASC")
 }
 
 func queryEntriesFromSQL(ctx context.Context, sqlDB *sql.DB, q string, args ...any) ([]kernel.AuditEntry, error) {
@@ -169,7 +150,7 @@ func queryEntriesFromSQL(ctx context.Context, sqlDB *sql.DB, q string, args ...a
 			&kindStr, &e.DecisionID, &e.ApprovalID, &e.ActionHash, &e.ParentEventID, &e.CorrelationID,
 			&e.ConfigHash, &e.PolicyHash, &e.ExecutionContextHash, &e.KernelVersion,
 			&e.ObjectiveID, &e.PlanHash, &e.RequestedBy, &e.ApprovedBy, &e.SkillVersion, &e.WASMSHA256,
-			&e.Summary, &payloadText,
+			&e.EventID, &e.Source, &e.NodeID, &e.OriginatingClient, &e.Summary, &payloadText,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan audit entry: %w", err)

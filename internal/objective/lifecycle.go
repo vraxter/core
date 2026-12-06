@@ -76,6 +76,13 @@ func (e *Engine) syncPausedNodes(ctx context.Context, _ kernel.Principal, obj *k
 				nr.Error = "reconciled as aborted by " + op.ReconciledBy
 				nr.UpdatedAt = now
 				_ = e.deps.Store.UpsertWorkflowNode(ctx, nr)
+			case kernel.ReconcileNotRequired:
+				if op.ExecutionState == kernel.ExecStateCompleted {
+					nr.Status = kernel.NodeReconciled
+					nr.Error = ""
+					nr.UpdatedAt = now
+					_ = e.deps.Store.UpsertWorkflowNode(ctx, nr)
+				}
 			}
 		}
 	}

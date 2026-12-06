@@ -39,6 +39,9 @@ func (e *Executor) Execute(ctx context.Context, decision kernel.PolicyDecision, 
 		return kernel.ActionResult{}, kernel.WrapError(kernel.ErrPolicyDenied, "sandbox.Executor.Execute", "PolicyDecision scope does not match ActionProposal")
 	}
 
+	if executionPrincipalFromCtx(ctx).principalID == "" && strings.TrimSpace(decision.PrincipalID) != "" {
+		ctx = WithExecutionPrincipal(ctx, decision.PrincipalID, "")
+	}
 	res, err := e.runtime.Invoke(ctx, proposal.TenantID, proposal.VerticalID, proposal.Target, proposal.Parameters)
 	res.ProposalID = proposal.ProposalID
 	res.DecisionID = decision.DecisionID

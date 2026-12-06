@@ -51,6 +51,8 @@ type Kernel struct {
 	metrics              *observability.MetricsRegistry
 	revokeHooksMu        sync.RWMutex
 	revokeHooks          []func(kind kernel.RevocationKind, subject string)
+	delegExecMu          sync.Mutex
+	delegExecCounts      map[string]int
 	anchoredSeq          uint64
 	anchoredHeadSeq      uint64
 	lastAnchorHash       string
@@ -170,12 +172,20 @@ func (k *Kernel) ResolveApproval(ctx context.Context, req kernel.ApprovalResolut
 		return res, nil, err
 	}
 
-	payloadBytes, _ := json.Marshal(map[string]any{
-		"approval_id": res.Ticket.ApprovalID,
-		"decision":    req.Decision,
-		"state":       res.Ticket.State,
-		"reason":      req.Reason,
-	})
+	auditMap := map[string]any{
+		"approval_id":  res.Ticket.ApprovalID,
+		"decision":     req.Decision,
+		"state":        res.Ticket.State,
+		"requested_by": res.Ticket.RequestedBy,
+		"approved_by":  req.Approver.ID,
+		"reason":       req.Reason,
+	}
+	if res.Ticket.ApproverPubKey != "" {
+		auditMap["approver_pub_key"] = res.Ticket.ApproverPubKey
+		auditMap["approver_signature"] = res.Ticket.ApproverSignature
+		auditMap["signed_approval_json"] = res.Ticket.SignedApprovalJSON
+	}
+	payloadBytes, _ := json.Marshal(auditMap)
 	if _, auditErr := k.ledger.Append(ctx, kernel.AuditEntryInput{
 		TenantID:      res.Ticket.TenantID,
 		VerticalID:    res.Ticket.VerticalID,
@@ -187,6 +197,8 @@ func (k *Kernel) ResolveApproval(ctx context.Context, req kernel.ApprovalResolut
 		ActionHash:    res.Ticket.ActionHash,
 		ParentEventID: res.Ticket.Proposal.ParentEventID,
 		CorrelationID: res.Ticket.Proposal.CorrelationID,
+		RequestedBy:   res.Ticket.RequestedBy,
+		ApprovedBy:    req.Approver.ID,
 		Summary:       fmt.Sprintf("HITL ticket %s resolved as %s by %s", res.Ticket.ApprovalID, res.Ticket.State, req.Approver.ID),
 		Payload:       payloadBytes,
 	}); auditErr != nil {
@@ -202,7 +214,8 @@ func (k *Kernel) ResolveApproval(ctx context.Context, req kernel.ApprovalResolut
 		return res, nil, nil
 	}
 
-	actRes, execErr := k.pipeline.ExecuteApproved(ctx, req.Approver, *res.PolicyDecision, res.Ticket.Proposal)
+	execCtx := sandbox.WithExecutionPrincipal(ctx, req.Approver.ID, res.Ticket.RequestedBy)
+	actRes, execErr := k.pipeline.ExecuteApproved(execCtx, req.Approver, *res.PolicyDecision, res.Ticket.Proposal)
 	return res, &actRes, execErr
 }
 

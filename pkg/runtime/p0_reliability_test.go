@@ -49,11 +49,12 @@ func p0TestConfig(dir string, prod bool) config.VerticalConfig {
 		StateLimits: config.StateLimitsConfig{MaxEntities: 100, MaxRecentEvents: 100, MaxEntityBytes: 1024},
 		FastPathRules: []config.FastPathRuleConfig{
 			{
-				ID:         "fp-hitl",
-				EventKind:  "p0.mutate",
-				Expression: "true",
-				ActionKind: kernel.ActionKindNativeActuator,
-				Target:     "mut-act",
+				ID:                 "fp-hitl",
+				EventKind:          "p0.mutate",
+				Expression:         "true",
+				ActionKind:         kernel.ActionKindNativeActuator,
+				Target:             "mut-act",
+				ParametersTemplate: json.RawMessage(`{"op":"mutate"}`),
 			},
 		},
 		Cognitive: config.CognitiveConfig{Enabled: false},

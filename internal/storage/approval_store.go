@@ -92,6 +92,18 @@ INSERT INTO approvals (
 	})
 }
 
+// ApprovalSignatureEvidence carries persisted Ed25519 approval signature metadata.
+type ApprovalSignatureEvidence struct {
+	ApproverPubKey     string
+	ApproverSignature  string
+	SignedApprovalJSON string
+}
+
+const approvalSelectCols = `approval_id, tenant_id, vertical_id, decision_id, action_hash,
+       key_version, nonce_ciphertext, proposal_ciphertext, state,
+       requested_by, resolved_by, approver_pub_key, approver_signature, signed_approval_json,
+       reason, created_at, expires_at, resolved_at`
+
 // Get retrieves and decrypts a ticket strictly scoped to (tenantID, verticalID, approvalID).
 func (s *ApprovalStore) Get(ctx context.Context, tenantID, verticalID, approvalID string) (kernel.ApprovalTicket, error) {
 	tenantID = kernel.NormalizeTenantID(tenantID)
@@ -103,12 +115,7 @@ func (s *ApprovalStore) Get(ctx context.Context, tenantID, verticalID, approvalI
 	if err := kernel.ValidateVerticalID(verticalID); err != nil {
 		return kernel.ApprovalTicket{}, err
 	}
-	const q = `
-SELECT approval_id, tenant_id, vertical_id, decision_id, action_hash,
-       key_version, nonce_ciphertext, proposal_ciphertext, state,
-       requested_by, resolved_by, reason, created_at, expires_at, resolved_at
-FROM approvals
-WHERE approval_id = ? AND tenant_id = ? AND vertical_id = ?`
+	q := "SELECT " + approvalSelectCols + " FROM approvals WHERE approval_id = ? AND tenant_id = ? AND vertical_id = ?"
 	row := s.db.SQL().QueryRowContext(ctx, q, approvalID, tenantID, verticalID)
 	return s.scanTicket(row)
 }
@@ -123,13 +130,7 @@ func (s *ApprovalStore) ListPending(ctx context.Context, tenantID, verticalID st
 	if err := kernel.ValidateVerticalID(verticalID); err != nil {
 		return nil, err
 	}
-	const q = `
-SELECT approval_id, tenant_id, vertical_id, decision_id, action_hash,
-       key_version, nonce_ciphertext, proposal_ciphertext, state,
-       requested_by, resolved_by, reason, created_at, expires_at, resolved_at
-FROM approvals
-WHERE tenant_id = ? AND vertical_id = ? AND state = ?
-ORDER BY created_at ASC`
+	q := "SELECT " + approvalSelectCols + " FROM approvals WHERE tenant_id = ? AND vertical_id = ? AND state = ? ORDER BY created_at ASC"
 	rows, err := s.db.SQL().QueryContext(ctx, q, tenantID, verticalID, string(kernel.ApprovalStatePending))
 	if err != nil {
 		return nil, fmt.Errorf("list pending approvals: %w", err)
@@ -162,6 +163,18 @@ func (s *ApprovalStore) ResolveAtomic(
 	now time.Time,
 	decide func(kernel.ApprovalTicket) (nextState kernel.ApprovalState, resolvedBy, reason string, err error),
 ) (kernel.ApprovalTicket, error) {
+	return s.ResolveAtomicWithEvidence(ctx, tenantID, verticalID, approvalID, now, ApprovalSignatureEvidence{}, decide)
+}
+
+// ResolveAtomicWithEvidence performs ResolveAtomic and durably persists any
+// verified personal Ed25519 approval signature evidence in SQLite.
+func (s *ApprovalStore) ResolveAtomicWithEvidence(
+	ctx context.Context,
+	tenantID, verticalID, approvalID string,
+	now time.Time,
+	evidence ApprovalSignatureEvidence,
+	decide func(kernel.ApprovalTicket) (nextState kernel.ApprovalState, resolvedBy, reason string, err error),
+) (kernel.ApprovalTicket, error) {
 	tenantID = kernel.NormalizeTenantID(tenantID)
 	verticalID = strings.TrimSpace(verticalID)
 	approvalID = strings.TrimSpace(approvalID)
@@ -177,12 +190,7 @@ func (s *ApprovalStore) ResolveAtomic(
 		deferredErr error
 	)
 	err := s.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		const sel = `
-SELECT approval_id, tenant_id, vertical_id, decision_id, action_hash,
-       key_version, nonce_ciphertext, proposal_ciphertext, state,
-       requested_by, resolved_by, reason, created_at, expires_at, resolved_at
-FROM approvals
-WHERE approval_id = ? AND tenant_id = ? AND vertical_id = ?`
+		sel := "SELECT " + approvalSelectCols + " FROM approvals WHERE approval_id = ? AND tenant_id = ? AND vertical_id = ?"
 		ticket, err := s.scanTicket(tx.QueryRowContext(ctx, sel, approvalID, tenantID, verticalID))
 		if err != nil {
 			return err
@@ -194,11 +202,12 @@ WHERE approval_id = ? AND tenant_id = ? AND vertical_id = ?`
 		resolvedAt := now.UTC()
 		const upd = `
 UPDATE approvals
-SET state = ?, resolved_by = ?, reason = ?, resolved_at = ?
+SET state = ?, resolved_by = ?, approver_pub_key = ?, approver_signature = ?, signed_approval_json = ?, reason = ?, resolved_at = ?
 WHERE approval_id = ? AND tenant_id = ? AND vertical_id = ? AND state = ?`
 		res, err := tx.ExecContext(
 			ctx, upd,
-			string(nextState), resolvedBy, reason, resolvedAt.Format(time.RFC3339Nano),
+			string(nextState), resolvedBy, evidence.ApproverPubKey, evidence.ApproverSignature, evidence.SignedApprovalJSON,
+			reason, resolvedAt.Format(time.RFC3339Nano),
 			approvalID, tenantID, verticalID, string(kernel.ApprovalStatePending),
 		)
 		if err != nil {
@@ -213,6 +222,9 @@ WHERE approval_id = ? AND tenant_id = ? AND vertical_id = ? AND state = ?`
 		}
 		ticket.State = nextState
 		ticket.ResolvedBy = resolvedBy
+		ticket.ApproverPubKey = evidence.ApproverPubKey
+		ticket.ApproverSignature = evidence.ApproverSignature
+		ticket.SignedApprovalJSON = evidence.SignedApprovalJSON
 		ticket.Reason = reason
 		ticket.ResolvedAt = &resolvedAt
 		updated = ticket
@@ -241,7 +253,8 @@ func (s *ApprovalStore) scanTicket(row rowScanner) (kernel.ApprovalTicket, error
 	err := row.Scan(
 		&t.ApprovalID, &t.TenantID, &t.VerticalID, &t.DecisionID, &t.ActionHash,
 		&keyVer, &nonceCT, &proposalCT, &stateStr,
-		&t.RequestedBy, &t.ResolvedBy, &t.Reason, &createdStr, &expiresStr, &resAt,
+		&t.RequestedBy, &t.ResolvedBy, &t.ApproverPubKey, &t.ApproverSignature, &t.SignedApprovalJSON,
+		&t.Reason, &createdStr, &expiresStr, &resAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return kernel.ApprovalTicket{}, kernel.WrapError(kernel.ErrApprovalNotFound, "ApprovalStore", "ticket not found")

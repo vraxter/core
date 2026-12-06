@@ -34,6 +34,10 @@ type EvidenceInput struct {
 	AuditHeadHash        string
 	SigningKey           ed25519.PrivateKey
 	Now                  time.Time
+	ExecutionKind        string
+	EventID              string
+	Source               string
+	OriginatingClient    string
 }
 
 // BuildAndSignEvidenceBundle assembles and cryptographically signs an
@@ -50,6 +54,10 @@ func BuildAndSignEvidenceBundle(in EvidenceInput) (kernel.EvidenceBundle, error)
 		AssuranceLevel:       kernel.AssuranceLocalHostKey,
 		AssuranceNote:        localHostKeyAssuranceNote,
 		ObjectiveID:          in.Objective.ObjectiveID,
+		ExecutionKind:        in.ExecutionKind,
+		EventID:              in.EventID,
+		Source:               in.Source,
+		OriginatingClient:    in.OriginatingClient,
 		TenantID:             in.Objective.TenantID,
 		VerticalID:           in.Objective.VerticalID,
 		Title:                in.Objective.Title,

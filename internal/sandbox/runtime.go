@@ -38,6 +38,7 @@ type RuntimeConfig struct {
 	AllowPrivateExplicit   bool
 	AOTCacheDir            string
 	AOTCacheMACKey         []byte
+	Admission              AdmissionConfig
 }
 
 type loadedSkill struct {
@@ -55,6 +56,7 @@ type Runtime struct {
 	cfg          RuntimeConfig
 	aotCache     *AuthenticatedAOTCache
 	compileCache wazero.CompilationCache
+	admitter     *runtimeAdmitter
 	mu           sync.RWMutex
 	skills       map[string]*loadedSkill
 }
@@ -78,8 +80,18 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		cfg:          cfg,
 		aotCache:     aot,
 		compileCache: cc,
+		admitter:     newRuntimeAdmitter(cfg.Admission),
 		skills:       make(map[string]*loadedSkill),
 	}, nil
+}
+
+// CancelPrincipal cooperatively cancels all in-flight WASM invocations whose
+// effective or originating principal matches subject (case-insensitive).
+func (r *Runtime) CancelPrincipal(subject string) int {
+	if r == nil || r.admitter == nil {
+		return 0
+	}
+	return r.admitter.cancelPrincipal(subject)
 }
 
 // Verify runs the full fail-closed pre-load pipeline (Ed25519 + SHA-256 +
@@ -183,8 +195,16 @@ func (r *Runtime) Invoke(ctx context.Context, tenantID, verticalID, name string,
 		return kernel.ActionResult{}, err
 	}
 
+	releaseAdmission, err := r.admitter.acquire(ctx, tenantID, sk.manifest.Limits.MaxMemoryPages)
+	if err != nil {
+		return kernel.ActionResult{}, err
+	}
+	defer releaseAdmission()
+
 	execCtx, cancel := context.WithTimeout(ctx, sk.manifest.Limits.Timeout)
 	defer cancel()
+	unregActive := r.admitter.registerActive(executionPrincipalFromCtx(ctx), cancel)
+	defer unregActive()
 
 	rtCfg := wazero.NewRuntimeConfig().
 		WithMemoryLimitPages(sk.manifest.Limits.MaxMemoryPages).

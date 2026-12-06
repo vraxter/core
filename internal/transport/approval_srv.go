@@ -67,14 +67,17 @@ func (s *approvalService) ResolveApproval(ctx context.Context, req *vraxterv1.Re
 		signedObj = &tmp
 	}
 	res, actRes, err := s.backend.ResolveApproval(ctx, kernel.ApprovalResolution{
-		ApprovalID:     req.GetApprovalId(),
-		TenantID:       tenant,
-		VerticalID:     vertical,
-		Nonce:          req.GetNonce(),
-		Decision:       kernel.ApprovalDecision(req.GetDecision()),
-		Approver:       scopedPrincipal(id, tenant, vertical),
-		Reason:         req.GetReason(),
-		SignedApproval: signedObj,
+		ApprovalID:                   req.GetApprovalId(),
+		TenantID:                     tenant,
+		VerticalID:                   vertical,
+		Nonce:                        req.GetNonce(),
+		ExpectedActionHash:           firstHeaderMD(ctx, "x-vraxter-expected-action-hash"),
+		ExpectedPolicyHash:           firstHeaderMD(ctx, "x-vraxter-expected-policy-hash"),
+		ExpectedExecutionContextHash: firstHeaderMD(ctx, "x-vraxter-expected-exec-context-hash"),
+		Decision:                     kernel.ApprovalDecision(req.GetDecision()),
+		Approver:                     scopedPrincipal(id, tenant, vertical),
+		Reason:                       req.GetReason(),
+		SignedApproval:               signedObj,
 	})
 	if err != nil {
 		return nil, mapKernelError(err)

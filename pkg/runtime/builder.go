@@ -96,13 +96,18 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 			AllowEphemeral: b.opts.allowEphemeralSkills,
 			AirgapMode:     cfg.Security.AirgapMode,
 			MaxLimits:      cfg.DefaultSandboxLimits,
+			IsPublicKeyRevoked: func(t, v, pubHex string) (bool, error) {
+				rev, _, err := pers.revocationStore.IsRevoked(context.Background(), t, v, kernel.RevocationPublicKey, pubHex)
+				return rev, err
+			},
 		},
 		VerticalNetwork:        buildVerticalSandboxNetwork(cfg.Security.Network),
 		ExplicitLocalEndpoints: pinnedEps,
 		AllowPrivateExplicit:   len(pinnedEps) > 0,
 		SecretBroker:           broker,
-		AOTCacheDir:            b.opts.aotCacheDir,
-		AOTCacheMACKey:         aotMACKey,
+		AOTCacheDir:    b.opts.aotCacheDir,
+		AOTCacheMACKey: aotMACKey,
+		Admission:      sandbox.AdmissionConfig{MaxConcurrentGlobal: cfg.OODA.MaxParallelActions, MaxConcurrentPerTenant: cfg.OODA.MaxParallelActions},
 	})
 	crypto.Zeroize(aotMACKey)
 	if err != nil {
@@ -151,11 +156,8 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 			return info.TrustTier, true
 		},
 		SkillDigestLookup: makeSkillDigestLookup(wasmRuntime),
-		RevocationCheck: func(c context.Context, t, v string, kind kernel.RevocationKind, sub string) (bool, error) {
-			rev, _, err := pers.revocationStore.IsRevoked(c, t, v, kind, sub)
-			return rev, err
-		},
-		Clock: clock,
+		RevocationCheck: func(c context.Context, t, v string, kind kernel.RevocationKind, sub string) (bool, error) { rev, _, err := pers.revocationStore.IsRevoked(c, t, v, kind, sub); return rev, err },
+		Clock:           clock,
 	})
 	if err := gate.RegisterVertical(cfg); err != nil {
 		rollback()
@@ -210,13 +212,9 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 	router.SetSessionStore(pers.sessionStore)
 	router.SetPlaybookStore(pers.playbookStore)
 	engine, err := ooda.NewEngine(router, ooda.EngineConfig{
-		FastQueueSize:            b.opts.fastQueueSize,
-		SlowQueueSize:            b.opts.slowQueueSize,
-		FastWorkers:              b.opts.fastWorkers,
-		SlowWorkers:              b.opts.slowWorkers,
-		MaxSyncConcurrency:       4,
-		MaxEventsPerSourcePerSec: 200,
-		DedupWindow:              10 * time.Second,
+		FastQueueSize: b.opts.fastQueueSize, SlowQueueSize: b.opts.slowQueueSize,
+		FastWorkers: b.opts.fastWorkers, SlowWorkers: b.opts.slowWorkers,
+		MaxSyncConcurrency: 4, MaxEventsPerSourcePerSec: 200, DedupWindow: 10 * time.Second, DedupStore: pers.dedupStore,
 	})
 	if err != nil {
 		rollback()
@@ -256,6 +254,7 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		return nil, err
 	}
 	_, _ = pers.objectiveStore.MarkInterruptedWorkflowNodesOnBoot(ctx, clock().UTC())
+	_, _ = pers.idempotencyStore.MarkInterruptedOnBoot(ctx, clock().UTC())
 	if err := emitDaemonStartedAudit(ctx, cfg, pers.ledger, kernelVer, b.opts.profileFloor, wasmRuntime.AOTCacheTampered()); err != nil {
 		rollback()
 		return nil, err
@@ -318,7 +317,8 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 		Catalog:       k.buildCognitiveCatalog,
 		PredictHITL:   gate.PredictRequiresHITL,
 		GetApproval:   k.GetApproval,
-		HashPlan:      storage.ComputePlanHash,
+		HashPlan:          storage.ComputePlanHash,
+		HashExecutionPlan: storage.ComputeExecutionPlanHash,
 		ContextHashes: gate.ComputeContextHashes,
 		FourEyes:      func(t, v string) bool { return gate.EffectiveFourEyes(t, v, "") },
 		KernelVersion: kernelVer,
@@ -340,5 +340,6 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 	}
 	k.converse = converseEng
 	k.initObjectiveEngine(pers, wasmExec, deciderIfc)
+	k.RegisterRevocationHook(func(kind kernel.RevocationKind, s string) { if kind == kernel.RevocationPrincipal { wasmRuntime.CancelPrincipal(s) } })
 	return k, nil
 }

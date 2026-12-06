@@ -20,17 +20,20 @@ import (
 // lifecycle. Every Append is redacted, hash-chained, Ed25519-signed, and
 // atomically persisted to SQLite WAL + fsynced JSONL.
 type Ledger struct {
-	mu         sync.Mutex
-	db         *storage.DB
-	sqliteSink *SQLiteSink
-	jsonlSink  *JSONLSink
-	signingKey ed25519.PrivateKey
-	publicKey  ed25519.PublicKey
-	redactor   *Redactor
-	lastSeq      uint64
-	lastHash     string
-	pendingJSONL *kernel.AuditEntry
-	closed       bool
+	mu            sync.Mutex
+	verifyMu      sync.Mutex
+	verifyFlights map[ledgerSnapshot]*verifyFlight
+	verifySem     chan struct{}
+	db            *storage.DB
+	sqliteSink    *SQLiteSink
+	jsonlSink     *JSONLSink
+	signingKey    ed25519.PrivateKey
+	publicKey     ed25519.PublicKey
+	redactor      *Redactor
+	lastSeq       uint64
+	lastHash      string
+	pendingJSONL  *kernel.AuditEntry
+	closed        bool
 }
 
 // NewLedger initializes the forensic ledger and runs fail-closed cryptographic
@@ -111,14 +114,16 @@ func NewLedger(
 	}
 
 	return &Ledger{
-		db:         db,
-		sqliteSink: sqliteSink,
-		jsonlSink:  jsonlSink,
-		signingKey: privCopy,
-		publicKey:  pubCopy,
-		redactor:   redactor,
-		lastSeq:    report.LastSeq,
-		lastHash:   lastHash,
+		verifyFlights: make(map[ledgerSnapshot]*verifyFlight),
+		verifySem:     make(chan struct{}, maxVerifyConcurrency),
+		db:            db,
+		sqliteSink:    sqliteSink,
+		jsonlSink:     jsonlSink,
+		signingKey:    privCopy,
+		publicKey:     pubCopy,
+		redactor:      redactor,
+		lastSeq:       report.LastSeq,
+		lastHash:      lastHash,
 	}, nil
 }
 
@@ -177,6 +182,10 @@ func (l *Ledger) Append(ctx context.Context, input kernel.AuditEntryInput) (kern
 		ApprovedBy:           input.ApprovedBy,
 		SkillVersion:         input.SkillVersion,
 		WASMSHA256:           input.WASMSHA256,
+		EventID:              input.EventID,
+		Source:               input.Source,
+		NodeID:               input.NodeID,
+		OriginatingClient:    input.OriginatingClient,
 		Summary:              l.redactor.RedactString(input.Summary),
 		Payload:              l.redactor.RedactJSON(input.Payload),
 	}
@@ -226,24 +235,10 @@ func (l *Ledger) Query(ctx context.Context, filter kernel.AuditFilter) ([]kernel
 	return l.sqliteSink.Query(ctx, filter)
 }
 
-// Verify performs full dual-sink cryptographic verification under lock.
+// Verify performs full dual-sink cryptographic verification against a coherent
+// committed snapshot without holding Ledger.mu across disk I/O or Ed25519 work.
 func (l *Ledger) Verify(ctx context.Context) (kernel.VerificationReport, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	sqliteEntries, err := l.sqliteSink.ReadAll(ctx)
-	if err != nil {
-		return kernel.VerificationReport{}, err
-	}
-	jsonlEntries, err := l.jsonlSink.ReadAll()
-	if err != nil {
-		return kernel.VerificationReport{
-			Valid:              false,
-			FailureReason:      "jsonl sink read failed: " + err.Error(),
-			DualSinkConsistent: false,
-		}, nil
-	}
-	return VerifyDualSink(sqliteEntries, jsonlEntries, l.publicKey), nil
+	return l.verifyNonBlocking(ctx)
 }
 
 // PublicKey returns a copy of the Ed25519 verification key for this ledger.

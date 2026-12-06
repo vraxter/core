@@ -28,6 +28,7 @@ type ApprovalReader interface {
 type Dependencies struct {
 	Store         kernel.ObjectiveStore
 	OpStore       kernel.OperationStore
+	Idempotency   IdempotencyStore
 	Approvals     ApprovalReader
 	Gate          *policy.Gate
 	Ledger        *audit.Ledger
@@ -70,28 +71,19 @@ func (e *Engine) ExecuteSkillDirect(ctx context.Context, req kernel.ExecuteSkill
 	if len(in) == 0 {
 		in = json.RawMessage(`{}`)
 	}
-	return e.CreateAndRun(ctx, kernel.CreateObjectiveRequest{
-		Principal: req.Principal,
-		Title:     "Direct skill execution: " + skillName,
-		Goal:      "Execute skill " + skillName,
-		Budget:    kernel.ObjectiveBudget{MaxRounds: 1, MaxNodeExecutions: 2},
-		InitialDAG: &kernel.WorkflowDAGSpec{
-			Nodes: []kernel.WorkflowNodeSpec{{
-				NodeID:      "step_1",
-				Name:        skillName,
-				Capability:  skillName,
-				Target:      skillName,
-				ActionKind:  kernel.ActionKindWASMSkill,
-				StaticInput: in,
-				SecretRefs:  req.SecretRefs,
-			}},
-		},
-	})
+	if strings.TrimSpace(req.IdempotencyKey) != "" && e.deps.Idempotency != nil {
+		return e.executeSkillWithIdempotency(ctx, req, skillName, in)
+	}
+	return e.createAndRunWithID(ctx, directSkillObjectiveReq(req, skillName, in), "")
 }
 
 // CreateAndRun persists a new Objective, creates Plan v1 via the selected
 // Planner, and drives execution until completion, failure, abort, or HITL pause.
 func (e *Engine) CreateAndRun(ctx context.Context, req kernel.CreateObjectiveRequest) (kernel.ObjectiveRunResult, error) {
+	return e.createAndRunWithID(ctx, req, "")
+}
+
+func (e *Engine) createAndRunWithID(ctx context.Context, req kernel.CreateObjectiveRequest, preObjID string) (kernel.ObjectiveRunResult, error) {
 	req.Principal.Normalize()
 	if err := req.Principal.Validate(); err != nil {
 		return kernel.ObjectiveRunResult{}, err
@@ -105,8 +97,12 @@ func (e *Engine) CreateAndRun(ctx context.Context, req kernel.CreateObjectiveReq
 
 	now := e.deps.Clock().UTC()
 	_, headSeq, _ := e.deps.Ledger.HeadStatus()
+	objID := strings.TrimSpace(preObjID)
+	if objID == "" {
+		objID = uuid.NewString()
+	}
 	obj := kernel.Objective{
-		ObjectiveID:            uuid.NewString(),
+		ObjectiveID:            objID,
 		TenantID:               req.Principal.TenantID,
 		VerticalID:             req.Principal.VerticalID,
 		Title:                  req.Title,

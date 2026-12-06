@@ -10,15 +10,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/vraxter/core/pkg/kernel"
 )
 
 const maxJSONLLineBytes = 4 << 20
 
+var errJSONLRotated = errors.New("jsonl rotated during snapshot capture")
+
 // JSONLSink appends forensic AuditEntry lines to a rotating JSONL log file
 // with mandatory fsync() after every entry.
 type JSONLSink struct {
+	rotMu          sync.RWMutex
+	rotGen         uint64
 	basePath       string
 	maxFileBytes   int64
 	maxBackups     int
@@ -71,6 +76,15 @@ func (s *JSONLSink) BasePath() string { return s.basePath }
 
 // MaxBackups returns the configured backup retention count.
 func (s *JSONLSink) MaxBackups() int { return s.maxBackups }
+
+// SnapshotMeta returns the current active file byte offset and rotation generation.
+// Must be called under Ledger.mu so it aligns atomically with lastSeq/lastHash.
+func (s *JSONLSink) SnapshotMeta() (activeSize int64, rotGen uint64) {
+	if s == nil {
+		return 0, 0
+	}
+	return s.size, s.rotGen
+}
 
 // SetLastWrittenSeq seeds the highest sequence number already durably persisted
 // in JSONL so pendingJSONL retries remain strictly idempotent.
@@ -171,6 +185,9 @@ func (s *JSONLSink) Close() error {
 }
 
 func (s *JSONLSink) rotate() error {
+	s.rotMu.Lock()
+	defer s.rotMu.Unlock()
+
 	if err := s.syncFn(s.file); err != nil {
 		return fmt.Errorf("pre-rotate sync: %w", err)
 	}
@@ -213,6 +230,7 @@ func (s *JSONLSink) rotate() error {
 	}
 	s.file = f
 	s.size = size
+	s.rotGen++
 	return nil
 }
 

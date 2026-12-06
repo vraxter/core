@@ -238,9 +238,13 @@ func (re *RuleEngine) Evaluate(ctx context.Context, ev kernel.Event, snap kernel
 			if err != nil {
 				return FastPathResult{}, kernel.WrapError(kernel.ErrCryptoFailure, "RuleEngine.Evaluate", "failed to generate proposal UUIDv7")
 			}
-			params := slices.Clone(ev.Payload)
-			if len(rule.cfg.ParametersTemplate) > 0 {
+			var params json.RawMessage
+			if len(strings.TrimSpace(string(rule.cfg.ParametersTemplate))) > 0 {
 				params = slices.Clone(rule.cfg.ParametersTemplate)
+			} else if rule.cfg.ActionKind == kernel.ActionKindNativeActuator {
+				return FastPathResult{}, kernel.WrapError(kernel.ErrInvalidConfig, "RuleEngine.Evaluate", "native_actuator fast-path rule requires explicit parameters_template: "+rule.cfg.ID)
+			} else {
+				params = slices.Clone(ev.Payload)
 			}
 			if len(params) == 0 {
 				params = json.RawMessage(`{}`)

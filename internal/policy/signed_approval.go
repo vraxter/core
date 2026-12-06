@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"strings"
@@ -60,8 +61,14 @@ func VerifySignedApproval(
 		strings.TrimSpace(obj.RequestedBy) != strings.TrimSpace(expectedTicket.RequestedBy) {
 		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "approval identity or scope mismatch")
 	}
-	if expectedTicket.ActionHash != "" && obj.ActionHash != "" && !crypto.ConstantTimeEqual([]byte(obj.ActionHash), []byte(expectedTicket.ActionHash)) {
-		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "action_hash mismatch")
+	if expectedTicket.ActionHash != "" {
+		if strings.TrimSpace(obj.ActionHash) == "" || !crypto.ConstantTimeEqual([]byte(obj.ActionHash), []byte(expectedTicket.ActionHash)) {
+			return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "action_hash mismatch or missing")
+		}
+	}
+	if strings.TrimSpace(obj.DecisionID) != "" && expectedTicket.DecisionID != "" &&
+		!crypto.ConstantTimeEqual([]byte(strings.TrimSpace(obj.DecisionID)), []byte(expectedTicket.DecisionID)) {
+		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "decision_id mismatch")
 	}
 	if expectedTicket.PolicyHash != "" && !crypto.ConstantTimeEqual([]byte(obj.PolicyHash), []byte(expectedTicket.PolicyHash)) {
 		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "policy_hash mismatch")
@@ -72,16 +79,21 @@ func VerifySignedApproval(
 	if !crypto.ConstantTimeEqual([]byte(obj.Nonce), []byte(expectedTicket.Nonce)) {
 		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "approval nonce mismatch")
 	}
-	exp, err := time.Parse(time.RFC3339Nano, obj.ExpiresAt)
+	exp, err := parseApprovalTime(obj.ExpiresAt)
 	if err != nil {
-		if exp2, err2 := time.Parse(time.RFC3339, obj.ExpiresAt); err2 == nil {
-			exp = exp2
-		} else {
-			return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "invalid expires_at timestamp")
-		}
+		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "invalid expires_at timestamp")
 	}
 	if now.UTC().After(exp.UTC()) {
 		return kernel.WrapError(kernel.ErrApprovalExpired, "VerifySignedApproval", "signed approval object expired")
+	}
+	if strings.TrimSpace(obj.SignedAt) != "" {
+		signedAt, sErr := parseApprovalTime(obj.SignedAt)
+		if sErr != nil {
+			return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "invalid signed_at timestamp")
+		}
+		if signedAt.UTC().After(now.UTC().Add(time.Minute)) || signedAt.UTC().After(exp.UTC()) {
+			return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "signed_at timestamp out of valid bounds")
+		}
 	}
 
 	sigBytes, err := hex.DecodeString(strings.TrimSpace(obj.Signature))
@@ -100,7 +112,14 @@ func VerifySignedApproval(
 	return nil
 }
 
-func (g *Gate) verifyOptionalSignedApproval(ticket kernel.ApprovalTicket, req kernel.ApprovalResolution) error {
+func parseApprovalTime(raw string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t, nil
+	}
+	return time.Parse(time.RFC3339, raw)
+}
+
+func (g *Gate) verifyOptionalSignedApproval(ctx context.Context, ticket kernel.ApprovalTicket, req kernel.ApprovalResolution) error {
 	g.mu.RLock()
 	rs := g.verticals[verticalScopeKey(ticket.TenantID, ticket.VerticalID)]
 	g.mu.RUnlock()
@@ -123,6 +142,18 @@ func (g *Gate) verifyOptionalSignedApproval(ticket kernel.ApprovalTicket, req ke
 	}
 	if enrolledHex == "" {
 		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "PolicyGate.ResolveApproval", "approver has no enrolled approver_pub_key_hex in RBAC bindings")
+	}
+	if req.SignedApproval.Decision != "" && req.SignedApproval.Decision != req.Decision {
+		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "PolicyGate.ResolveApproval", "signed approval decision does not match resolution decision")
+	}
+	if g.revocationCheck != nil {
+		revoked, revErr := g.revocationCheck(ctx, ticket.TenantID, ticket.VerticalID, kernel.RevocationPublicKey, strings.ToLower(enrolledHex))
+		if revErr != nil {
+			return kernel.WrapError(kernel.ErrRevoked, "PolicyGate.ResolveApproval", "approver public key revocation check failed (fail-closed): "+revErr.Error())
+		}
+		if revoked {
+			return kernel.WrapError(kernel.ErrRevoked, "PolicyGate.ResolveApproval", "approver public key has been revoked")
+		}
 	}
 	rawPub, err := hex.DecodeString(enrolledHex)
 	if err != nil || len(rawPub) != ed25519.PublicKeySize {

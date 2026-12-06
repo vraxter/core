@@ -29,48 +29,37 @@ func (e *Engine) executeReadyNode(
 	// 1. Evaluate pure CEL `when` condition before mapping or authorization.
 	if strings.TrimSpace(spec.WhenExpr) != "" {
 		vars := workflow.BuildCELContext(*obj, states, spec.NodeID)
-		ok, err := workflow.EvaluatePureCEL(spec.WhenExpr, vars)
+		ok, err := workflow.EvaluatePureCELContext(ctx, spec.WhenExpr, vars)
 		if err != nil {
-			rec.Status = kernel.NodeFailed
-			rec.Error = "when expression failed: " + err.Error()
-			rec.UpdatedAt = now
+			rec.Status, rec.Error, rec.UpdatedAt = kernel.NodeFailed, "when expression failed: "+err.Error(), now
 			_ = e.deps.Store.UpsertWorkflowNode(ctx, rec)
 			states[spec.NodeID] = rec
 			return
 		}
 		if !ok {
-			rec.Status = kernel.NodeSkipped
-			rec.UpdatedAt = now
+			rec.Status, rec.UpdatedAt = kernel.NodeSkipped, now
 			_ = e.deps.Store.UpsertWorkflowNode(ctx, rec)
 			states[spec.NodeID] = rec
 			return
 		}
 	}
-
 	// 2. Resolve capability + typed FieldMappings + Draft-07 schema BEFORE PolicyGate.
 	var inputSchema json.RawMessage
 	var skillMeta kernel.CapabilityMetadata
 	if spec.ActionKind == "" || spec.ActionKind == kernel.ActionKindWASMSkill {
 		meta, err := e.deps.Capabilities.Resolve(ctx, obj.TenantID, obj.VerticalID, firstNonEmpty(spec.Target, spec.Capability))
 		if err != nil {
-			rec.Status = kernel.NodeFailed
-			rec.Error = err.Error()
-			rec.UpdatedAt = now
+			rec.Status, rec.Error, rec.UpdatedAt = kernel.NodeFailed, err.Error(), now
 			_ = e.deps.Store.UpsertWorkflowNode(ctx, rec)
 			states[spec.NodeID] = rec
 			return
 		}
-		skillMeta = meta
-		inputSchema = meta.InputSchema
-		rec.SkillVersion = meta.ProviderVersion
-		rec.WASMSHA256 = meta.WASMSHA256
+		skillMeta, inputSchema = meta, meta.InputSchema
+		rec.SkillVersion, rec.WASMSHA256 = meta.ProviderVersion, meta.WASMSHA256
 	}
-
 	resolvedInput, err := workflow.ResolveNodeInput(spec, states, inputSchema)
 	if err != nil {
-		rec.Status = kernel.NodeFailed
-		rec.Error = err.Error()
-		rec.UpdatedAt = now
+		rec.Status, rec.Error, rec.UpdatedAt = kernel.NodeFailed, err.Error(), now
 		_ = e.deps.Store.UpsertWorkflowNode(ctx, rec)
 		states[spec.NodeID] = rec
 		return
@@ -203,9 +192,34 @@ func (e *Engine) runAuthorizedNode(
 		CreatedAt:            now,
 		UpdatedAt:            now,
 	}
+	// Atomically claim node ('pending','ready') -> 'running' in SQLite CAS before
+	// minting OperationRecord or AUDIT_ACTION_INTENT so concurrent ResumeObjective
+	// callers can never double-execute the same workflow node (A2-DIST-07).
+	rec.Status = kernel.NodeRunning
+	rec.OperationID = opID
+	rec.OperationIDs = append(rec.OperationIDs, opID)
+	rec.Attempts++
+	rec.StartedAt = &now
+	rec.UpdatedAt = now
+	if casStore, ok := e.deps.Store.(WorkflowNodeCASStore); ok {
+		claimed, cErr := casStore.ClaimWorkflowNodeForRun(ctx, *rec)
+		if cErr != nil {
+			rec.Status = kernel.NodeFailed
+			rec.Error = "workflow node CAS claim failed: " + cErr.Error()
+			return
+		}
+		if !claimed {
+			if fresh, gErr := e.deps.Store.GetWorkflowNode(ctx, obj.TenantID, obj.VerticalID, obj.ObjectiveID, pv.PlanVersion, spec.NodeID); gErr == nil {
+				*rec = fresh
+			}
+			return
+		}
+	}
+
 	if err := chaos.Hit("before_action_intent"); err != nil {
 		rec.Status = kernel.NodeFailed
 		rec.Error = err.Error()
+		_ = e.deps.Store.UpsertWorkflowNode(ctx, *rec)
 		return
 	}
 	if e.deps.OpStore != nil {
@@ -224,6 +238,7 @@ func (e *Engine) runAuthorizedNode(
 		ConfigHash: hashes.ConfigHash, PolicyHash: hashes.PolicyHash, ExecutionContextHash: hashes.ExecutionContextHash,
 		KernelVersion: e.deps.KernelVersion, ObjectiveID: obj.ObjectiveID, PlanHash: pv.PlanHash,
 		RequestedBy: obj.RequestedBy, ApprovedBy: approvedBy, SkillVersion: skillMeta.ProviderVersion, WASMSHA256: skillMeta.WASMSHA256,
+		NodeID: spec.NodeID,
 		Summary: fmt.Sprintf("objective %s v%d node %s intent (%s)", obj.ObjectiveID, pv.PlanVersion, spec.NodeID, proposal.Target),
 	}); err != nil {
 		rec.Status = kernel.NodeFailed
@@ -233,13 +248,9 @@ func (e *Engine) runAuthorizedNode(
 		return
 	}
 
-	rec.Status = kernel.NodeRunning
-	rec.OperationID = opID
-	rec.OperationIDs = append(rec.OperationIDs, opID)
-	rec.Attempts++
-	rec.StartedAt = &now
-	rec.UpdatedAt = now
-	_ = e.deps.Store.UpsertWorkflowNode(ctx, *rec)
+	if _, ok := e.deps.Store.(WorkflowNodeCASStore); !ok {
+		_ = e.deps.Store.UpsertWorkflowNode(ctx, *rec)
+	}
 
 	obj.NodeExecutions++
 	obj.UpdatedAt = now
@@ -310,19 +321,24 @@ func (e *Engine) runAuthorizedNode(
 	}
 	opRec.CompletedAt = &doneAt
 	opRec.UpdatedAt = doneAt
-	if e.deps.OpStore != nil {
-		_ = e.deps.OpStore.Update(ctx, opRec)
-	}
 	if err := chaos.Hit("during_persistence"); err != nil {
 		return
 	}
-	_ = e.deps.Store.UpsertWorkflowNode(ctx, *rec)
+	if casStore, ok := e.deps.Store.(WorkflowNodeCASStore); ok && e.deps.OpStore != nil {
+		_ = casStore.CommitNodeAndOperationAtomic(ctx, opRec, *rec)
+	} else {
+		if e.deps.OpStore != nil {
+			_ = e.deps.OpStore.Update(ctx, opRec)
+		}
+		_ = e.deps.Store.UpsertWorkflowNode(ctx, *rec)
+	}
 	_, _ = e.deps.Ledger.Append(ctx, kernel.AuditEntryInput{
 		TenantID: obj.TenantID, VerticalID: obj.VerticalID, PrincipalID: principal.ID, PrincipalRole: principal.Role,
 		Kind: kernel.AuditActionOutcome, DecisionID: decision.DecisionID, ActionHash: decision.ActionHash,
 		ConfigHash: hashes.ConfigHash, PolicyHash: hashes.PolicyHash, ExecutionContextHash: hashes.ExecutionContextHash,
 		KernelVersion: e.deps.KernelVersion, ObjectiveID: obj.ObjectiveID, PlanHash: pv.PlanHash,
 		RequestedBy: obj.RequestedBy, ApprovedBy: approvedBy, SkillVersion: skillMeta.ProviderVersion, WASMSHA256: skillMeta.WASMSHA256,
+		NodeID: spec.NodeID,
 		Summary: fmt.Sprintf("objective %s v%d node %s succeeded (%dms)", obj.ObjectiveID, pv.PlanVersion, spec.NodeID, res.Usage.Duration.Milliseconds()),
 	})
 }

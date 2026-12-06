@@ -39,6 +39,10 @@ type hashableAuditEntry struct {
 	ApprovedBy           string                `json:"approved_by,omitempty"`
 	SkillVersion         string                `json:"skill_version,omitempty"`
 	WASMSHA256           string                `json:"wasm_sha256,omitempty"`
+	EventID              string                `json:"event_id,omitempty"`
+	Source               string                `json:"source,omitempty"`
+	NodeID               string                `json:"node_id,omitempty"`
+	OriginatingClient    string                `json:"originating_client,omitempty"`
 	Summary              string                `json:"summary"`
 	Payload              json.RawMessage       `json:"payload,omitempty"`
 }
@@ -71,6 +75,10 @@ func ComputeEntryHash(e kernel.AuditEntry) (string, error) {
 		ApprovedBy:           e.ApprovedBy,
 		SkillVersion:         e.SkillVersion,
 		WASMSHA256:           e.WASMSHA256,
+		EventID:              e.EventID,
+		Source:               e.Source,
+		NodeID:               e.NodeID,
+		OriginatingClient:    e.OriginatingClient,
 		Summary:              e.Summary,
 		Payload:              e.Payload,
 	}
@@ -192,22 +200,69 @@ func VerifyDualSink(
 	}
 
 	// JSONL may contain a rotated suffix of SQLite entries, anchored to SQLite's preceding hash.
+	// Since sqliteEntries already passed full Ed25519 signature verification above, verifying
+	// JSONL sequence continuity, prev_hash chaining, canonical RFC 8785 entry hash, and
+	// exact constant-time parity against SQLite's verified EntryHash and Signature guarantees
+	// identical cryptographic validity while avoiding redundant Ed25519 work per entry.
 	offset := len(sqliteEntries) - len(jsonlEntries)
-	startSeq := uint64(offset + 1)
-	anchorHash := GenesisHash
+	expectedSeq := uint64(offset + 1)
+	expectedPrev := GenesisHash
 	if offset > 0 {
-		anchorHash = sqliteEntries[offset-1].EntryHash
-	}
-	jsonlReport := VerifyChain(jsonlEntries, pubKey, startSeq, anchorHash)
-	if !jsonlReport.Valid {
-		jsonlReport.DualSinkConsistent = false
-		jsonlReport.FailureReason = "jsonl sink: " + jsonlReport.FailureReason
-		return jsonlReport
+		expectedPrev = sqliteEntries[offset-1].EntryHash
 	}
 
 	for i := range jsonlEntries {
 		se := sqliteEntries[offset+i]
 		je := jsonlEntries[i]
+		if je.Seq != expectedSeq {
+			return kernel.VerificationReport{
+				Valid:              false,
+				EntriesChecked:     sqlReport.EntriesChecked,
+				FirstSeq:           sqlReport.FirstSeq,
+				LastSeq:            sqlReport.LastSeq,
+				LastHash:           sqlReport.LastHash,
+				BrokenAtSeq:        expectedSeq,
+				FailureReason:      fmt.Sprintf("jsonl sink: sequence gap or reorder: expected seq %d, found %d", expectedSeq, je.Seq),
+				DualSinkConsistent: false,
+			}
+		}
+		if je.PrevHash != expectedPrev {
+			return kernel.VerificationReport{
+				Valid:              false,
+				EntriesChecked:     sqlReport.EntriesChecked,
+				FirstSeq:           sqlReport.FirstSeq,
+				LastSeq:            sqlReport.LastSeq,
+				LastHash:           sqlReport.LastHash,
+				BrokenAtSeq:        je.Seq,
+				FailureReason:      fmt.Sprintf("jsonl sink: broken prev_hash link at seq %d", je.Seq),
+				DualSinkConsistent: false,
+			}
+		}
+		computedHash, err := ComputeEntryHash(je)
+		if err != nil {
+			return kernel.VerificationReport{
+				Valid:              false,
+				EntriesChecked:     sqlReport.EntriesChecked,
+				FirstSeq:           sqlReport.FirstSeq,
+				LastSeq:            sqlReport.LastSeq,
+				LastHash:           sqlReport.LastHash,
+				BrokenAtSeq:        je.Seq,
+				FailureReason:      fmt.Sprintf("jsonl sink: canonical hash computation failed at seq %d: %v", je.Seq, err),
+				DualSinkConsistent: false,
+			}
+		}
+		if !crypto.ConstantTimeEqual([]byte(computedHash), []byte(je.EntryHash)) {
+			return kernel.VerificationReport{
+				Valid:              false,
+				EntriesChecked:     sqlReport.EntriesChecked,
+				FirstSeq:           sqlReport.FirstSeq,
+				LastSeq:            sqlReport.LastSeq,
+				LastHash:           sqlReport.LastHash,
+				BrokenAtSeq:        je.Seq,
+				FailureReason:      fmt.Sprintf("jsonl sink: entry_hash tamper mismatch at seq %d", je.Seq),
+				DualSinkConsistent: false,
+			}
+		}
 		if se.Seq != je.Seq ||
 			!crypto.ConstantTimeEqual([]byte(se.EntryHash), []byte(je.EntryHash)) ||
 			!crypto.ConstantTimeEqual([]byte(se.Signature), []byte(je.Signature)) {
@@ -222,6 +277,8 @@ func VerifyDualSink(
 				DualSinkConsistent: false,
 			}
 		}
+		expectedSeq++
+		expectedPrev = je.EntryHash
 	}
 
 	sqlReport.DualSinkConsistent = true

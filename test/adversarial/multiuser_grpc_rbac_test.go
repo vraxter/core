@@ -83,9 +83,10 @@ func startTestDaemon(t *testing.T, udsRole kernel.Role, extraOpts ...runtime.Opt
 				ID:         "auto-contain-imds",
 				EventKind:  "imds_probe",
 				Expression: `event.payload.severity == "critical"`,
-				ActionKind: kernel.ActionKindNativeActuator,
-				Target:     "isolate-workload",
-				Priority:   100,
+				ActionKind:         kernel.ActionKindNativeActuator,
+				Target:             "isolate-workload",
+				ParametersTemplate: json.RawMessage(`{"action":"isolate"}`),
+				Priority:           100,
 			},
 			{
 				ID:         "hitl-wasm-contain",

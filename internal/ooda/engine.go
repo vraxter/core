@@ -25,6 +25,7 @@ type EngineConfig struct {
 	MaxSyncConcurrency       int
 	MaxEventsPerSourcePerSec int
 	DedupWindow              time.Duration
+	DedupStore               EventDedupStore
 }
 
 // Engine runs the continuous OODA loop over bounded queues and separate Fast-Path
@@ -56,23 +57,11 @@ func NewEngine(router *DualPathRouter, cfg EngineConfig) (*Engine, error) {
 	if router == nil {
 		return nil, kernel.WrapError(kernel.ErrInvalidConfig, "NewEngine", "DualPathRouter is required")
 	}
-	if cfg.FastQueueSize <= 0 {
-		cfg.FastQueueSize = defaultFastQueueSize
-	}
-	if cfg.SlowQueueSize <= 0 {
-		cfg.SlowQueueSize = defaultSlowQueueSize
-	}
-	if cfg.FastWorkers <= 0 {
-		cfg.FastWorkers = defaultFastWorkers
-	}
-	if cfg.SlowWorkers <= 0 {
-		cfg.SlowWorkers = defaultSlowWorkers
-	}
-	return &Engine{
-		cfg:    cfg,
-		router: router,
-		guard:  newIngressGuard(cfg.MaxSyncConcurrency, cfg.MaxEventsPerSourcePerSec, cfg.DedupWindow),
-	}, nil
+	if cfg.FastQueueSize <= 0 { cfg.FastQueueSize = defaultFastQueueSize }
+	if cfg.SlowQueueSize <= 0 { cfg.SlowQueueSize = defaultSlowQueueSize }
+	if cfg.FastWorkers <= 0 { cfg.FastWorkers = defaultFastWorkers }
+	if cfg.SlowWorkers <= 0 { cfg.SlowWorkers = defaultSlowWorkers }
+	return &Engine{cfg: cfg, router: router, guard: newIngressGuard(cfg.MaxSyncConcurrency, cfg.MaxEventsPerSourcePerSec, cfg.DedupWindow, cfg.DedupStore)}, nil
 }
 
 // RegisterEventSource registers an external vertical's EventSource before Start.
@@ -149,10 +138,12 @@ func (e *Engine) SubmitEvent(ctx context.Context, ev kernel.Event) error {
 		e.metrics.rejected.Add(1)
 		return err
 	}
-	if dedup, gErr := e.guard.checkAndRecord(ev); gErr != nil {
+	dedup, releaseDedup, gErr := e.guard.reserve(ctx, ev)
+	if gErr != nil {
 		e.metrics.rejected.Add(1)
 		return gErr
-	} else if dedup {
+	}
+	if dedup {
 		e.metrics.deduplicated.Add(1)
 		return nil
 	}
@@ -161,10 +152,12 @@ func (e *Engine) SubmitEvent(ctx context.Context, ev kernel.Event) error {
 	defer e.intakeMu.RUnlock()
 
 	if !e.running.Load() {
+		releaseDedup()
 		e.metrics.rejected.Add(1)
 		return kernel.WrapError(kernel.ErrNotRunning, "Engine.SubmitEvent", "OODA engine is not running")
 	}
 	if e.stopping.Load() || e.fastQueue == nil {
+		releaseDedup()
 		e.metrics.rejected.Add(1)
 		return kernel.WrapError(kernel.ErrShuttingDown, "Engine.SubmitEvent", "OODA engine is shutting down")
 	}
@@ -180,9 +173,11 @@ func (e *Engine) SubmitEvent(ctx context.Context, ev kernel.Event) error {
 		e.metrics.ingested.Add(1)
 		return nil
 	case <-ctx.Done():
+		releaseDedup()
 		e.metrics.rejected.Add(1)
 		return ctx.Err()
 	default:
+		releaseDedup()
 		e.metrics.rejected.Add(1)
 		return kernel.WrapError(kernel.ErrRateLimited, "Engine.SubmitEvent", "OODA fast-path event queue full (backpressure)")
 	}
@@ -196,14 +191,17 @@ func (e *Engine) ProcessEventSync(ctx context.Context, ev kernel.Event, waitCogn
 		e.metrics.rejected.Add(1)
 		return FastPathOutcome{}, nil, err
 	}
-	if dedup, gErr := e.guard.checkAndRecord(ev); gErr != nil {
+	dedup, releaseDedup, gErr := e.guard.reserve(ctx, ev)
+	if gErr != nil {
 		e.metrics.rejected.Add(1)
 		return FastPathOutcome{}, nil, gErr
-	} else if dedup {
+	}
+	if dedup {
 		e.metrics.deduplicated.Add(1)
 		return FastPathOutcome{}, nil, nil
 	}
 	if !e.guard.acquireSync(ctx) {
+		releaseDedup()
 		e.metrics.rejected.Add(1)
 		e.metrics.syncRejected.Add(1)
 		return FastPathOutcome{}, nil, kernel.WrapError(kernel.ErrRateLimited, "Engine.ProcessEventSync", "sync event concurrency limit reached (backpressure)")

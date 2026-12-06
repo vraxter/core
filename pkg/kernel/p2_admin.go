@@ -19,6 +19,7 @@ const ApprovalDomainSeparator = "vraxter.approval.v1"
 type SignedApprovalObject struct {
 	DomainSeparator      string           `json:"domain_separator"`
 	ApprovalID           string           `json:"approval_id"`
+	DecisionID           string           `json:"decision_id,omitempty"`
 	ObjectiveID          string           `json:"objective_id,omitempty"`
 	PlanHash             string           `json:"plan_hash,omitempty"`
 	PolicyHash           string           `json:"policy_hash"`
@@ -30,6 +31,7 @@ type SignedApprovalObject struct {
 	ApprovedBy           string           `json:"approved_by"`
 	Decision             ApprovalDecision `json:"decision"`
 	Nonce                string           `json:"nonce"`
+	SignedAt             string           `json:"signed_at,omitempty"`
 	ExpiresAt            string           `json:"expires_at"`
 	SignerPubKey         string           `json:"signer_pub_key"`
 	Signature            string           `json:"signature"`
