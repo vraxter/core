@@ -118,7 +118,11 @@ func (k *Kernel) UpdateConfig(ctx context.Context, principal kernel.Principal, n
 		k.router.SetCognitiveRoute(nextCfg.TenantID, nextCfg.VerticalID, ooda.CognitiveRoute{
 			Decider:          nextDecider,
 			AvailableTargets: k.availableTargets,
-			MaxTokens:        nextCfg.Cognitive.MaxTokensPerCycle,
+			CatalogProvider: func(c context.Context, t, v string) []kernel.TargetSpec {
+				ts, _ := k.buildCognitiveCatalog(c, t, v)
+				return ts
+			},
+			MaxTokens: nextCfg.Cognitive.MaxTokensPerCycle,
 		})
 	} else {
 		k.router.SetCognitiveRoute(nextCfg.TenantID, nextCfg.VerticalID, ooda.CognitiveRoute{})

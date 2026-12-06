@@ -32,6 +32,7 @@ func CallerPrincipalFromContext(ctx context.Context) (kernel.Principal, bool) {
 type CognitiveRoute struct {
 	Decider          kernel.StructuredDecider
 	AvailableTargets []kernel.TargetSpec
+	CatalogProvider  func(ctx context.Context, tenantID, verticalID string) []kernel.TargetSpec
 	MaxTokens        int
 }
 
@@ -255,6 +256,10 @@ func (r *DualPathRouter) HandleSlowPath(ctx context.Context, job slowPathJob) ([
 		}
 	}
 
+	targets := job.route.AvailableTargets
+	if job.route.CatalogProvider != nil {
+		targets = job.route.CatalogProvider(ctx, job.event.TenantID, job.event.VerticalID)
+	}
 	resp, err := job.route.Decider.Decide(ctx, kernel.CognitiveRequest{
 		TenantID:          job.event.TenantID,
 		VerticalID:        job.event.VerticalID,
@@ -263,7 +268,7 @@ func (r *DualPathRouter) HandleSlowPath(ctx context.Context, job slowPathJob) ([
 		Event:             job.event,
 		Snapshot:          job.snapshot,
 		FastPathSummary:   job.summary,
-		AvailableTargets:  job.route.AvailableTargets,
+		AvailableTargets:  targets,
 		RelevantPlaybooks: relevantPlaybooks,
 		MaxTokens:         job.route.MaxTokens,
 	})

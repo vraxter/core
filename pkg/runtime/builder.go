@@ -295,6 +295,15 @@ func (b *Builder) Build(ctx context.Context) (*Kernel, error) {
 	var deciderIfc kernel.StructuredDecider
 	if guardedDecider != nil {
 		deciderIfc = guardedDecider
+		router.SetCognitiveRoute(cfg.TenantID, cfg.VerticalID, ooda.CognitiveRoute{
+			Decider:          guardedDecider,
+			AvailableTargets: k.availableTargets,
+			CatalogProvider: func(c context.Context, t, v string) []kernel.TargetSpec {
+				ts, _ := k.buildCognitiveCatalog(c, t, v)
+				return ts
+			},
+			MaxTokens: cfg.Cognitive.MaxTokensPerCycle,
+		})
 	}
 	converseEng, err := ooda.NewConverseEngine(ooda.ConverseConfig{
 		Router:        router,

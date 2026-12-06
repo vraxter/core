@@ -23,7 +23,8 @@ type configProvider interface {
 }
 
 func (a *authInterceptor) applyUDSDelegation(ctx context.Context, id PeerIdentity, fullMethod string) (PeerIdentity, error) {
-	if a.cfgProvider == nil || id.Principal.AuthMethod != "uds" || id.Principal.Role != kernel.RoleSecurityAdmin {
+	isUDS := id.Principal.AuthMethod == "uds" || id.Principal.AuthMethod == "uds_peercred"
+	if a.cfgProvider == nil || !isUDS || id.Principal.Role != kernel.RoleSecurityAdmin {
 		return id, nil
 	}
 	md, ok := metadata.FromIncomingContext(ctx)
