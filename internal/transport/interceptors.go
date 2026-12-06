@@ -27,6 +27,7 @@ type revocationChecker interface {
 type authInterceptor struct {
 	audit             auditAppender
 	revocations       revocationChecker
+	cfgProvider       configProvider
 	defaultTenantID   string
 	defaultVerticalID string
 }
@@ -36,9 +37,14 @@ func newAuthInterceptor(audit auditAppender, defaultTenantID, defaultVerticalID 
 	if r, ok := audit.(revocationChecker); ok {
 		rev = r
 	}
+	var cp configProvider
+	if c, ok := audit.(configProvider); ok {
+		cp = c
+	}
 	return &authInterceptor{
 		audit:             audit,
 		revocations:       rev,
+		cfgProvider:       cp,
 		defaultTenantID:   kernel.NormalizeTenantID(defaultTenantID),
 		defaultVerticalID: defaultVerticalID,
 	}
@@ -93,6 +99,11 @@ func (a *authInterceptor) authenticateAndAuthorize(ctx context.Context, fullMeth
 			return PeerIdentity{}, status.Error(codes.Internal, "fail-closed audit ledger failure")
 		}
 		return PeerIdentity{}, status.Error(codes.Unauthenticated, "peer authentication failed")
+	}
+
+	id, err = a.applyUDSDelegation(ctx, id, fullMethod)
+	if err != nil {
+		return PeerIdentity{}, err
 	}
 
 	if a.revocations != nil {
