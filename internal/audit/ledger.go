@@ -65,13 +65,13 @@ func NewLedger(
 	pubCopy := make(ed25519.PublicKey, ed25519.PublicKeySize)
 	copy(pubCopy, privCopy.Public().(ed25519.PublicKey))
 
-	// Fail-closed startup integrity verification across both sinks.
-	sqliteEntries, err := sqliteSink.ReadAll(ctx)
+	// Fail-closed startup integrity verification across both sinks in O(1) RAM.
+	sqlMaxSeq, err := sqliteSink.MaxSeq(ctx)
 	if err != nil {
 		crypto.Zeroize(privCopy)
 		return nil, kernel.WrapError(kernel.ErrAuditFailure, "NewLedger", "failed to read sqlite audit tail")
 	}
-	jsonlEntries, err := jsonlSink.ReadAll()
+	jsonlCount, jsonlLastSeq, err := scanJSONLTailMeta(jsonlSink.basePath, jsonlSink.maxBackups)
 	if err != nil {
 		crypto.Zeroize(privCopy)
 		return nil, kernel.WrapError(kernel.ErrAuditTampered, "NewLedger", "failed to parse jsonl audit log: "+err.Error())
@@ -80,22 +80,28 @@ func NewLedger(
 	// Crash-recovery reconciliation: if a prior crash occurred between SQLite
 	// tx.Commit() and JSONL fsync, SQLite's tail sequence is exactly 1 ahead of
 	// JSONL's tail sequence (even when JSONL only holds a rotated suffix).
-	needReconcile := (len(sqliteEntries) == 1 && len(jsonlEntries) == 0) ||
-		(len(sqliteEntries) > 0 && len(jsonlEntries) > 0 &&
-			sqliteEntries[len(sqliteEntries)-1].Seq == jsonlEntries[len(jsonlEntries)-1].Seq+1)
+	needReconcile := (sqlMaxSeq == 1 && jsonlCount == 0) ||
+		(sqlMaxSeq > 0 && jsonlCount > 0 && sqlMaxSeq == jsonlLastSeq+1)
 	if needReconcile {
-		if syncErr := reconcileTrailingEntry(sqliteEntries, jsonlEntries, pubCopy, jsonlSink); syncErr != nil {
+		if syncErr := reconcileTrailingEntryStream(ctx, sqliteSink, jsonlSink, pubCopy, sqlMaxSeq); syncErr != nil {
 			crypto.Zeroize(privCopy)
 			return nil, syncErr
 		}
-		jsonlEntries, err = jsonlSink.ReadAll()
-		if err != nil {
-			crypto.Zeroize(privCopy)
-			return nil, kernel.WrapError(kernel.ErrAuditTampered, "NewLedger", "failed to re-read reconciled jsonl audit log: "+err.Error())
-		}
 	}
 
-	report := VerifyDualSink(sqliteEntries, jsonlEntries, pubCopy)
+	sqlIter, err := sqliteSink.OpenStreamUpToSeq(ctx, 0)
+	if err != nil {
+		crypto.Zeroize(privCopy)
+		return nil, kernel.WrapError(kernel.ErrAuditFailure, "NewLedger", "failed to open sqlite audit stream")
+	}
+	jsonlIter := openJSONLAllStream(jsonlSink.basePath, jsonlSink.maxBackups)
+	report, vErr := verifyDualSinkStreams(ctx, sqlIter, jsonlIter, pubCopy, false)
+	_ = sqlIter.Close()
+	_ = jsonlIter.Close()
+	if vErr != nil {
+		crypto.Zeroize(privCopy)
+		return nil, kernel.WrapError(kernel.ErrAuditFailure, "NewLedger", "failed to verify audit streams: "+vErr.Error())
+	}
 	if !report.Valid {
 		crypto.Zeroize(privCopy)
 		return nil, kernel.WrapError(
@@ -109,8 +115,8 @@ func NewLedger(
 	if report.LastHash != "" {
 		lastHash = report.LastHash
 	}
-	if len(jsonlEntries) > 0 {
-		jsonlSink.SetLastWrittenSeq(jsonlEntries[len(jsonlEntries)-1].Seq)
+	if report.LastSeq > 0 {
+		jsonlSink.SetLastWrittenSeq(report.LastSeq)
 	}
 
 	return &Ledger{
@@ -261,30 +267,36 @@ func (l *Ledger) Close() error {
 	return l.jsonlSink.Close()
 }
 
-func reconcileTrailingEntry(
-	sqliteEntries, jsonlEntries []kernel.AuditEntry,
-	pubKey ed25519.PublicKey,
+func reconcileTrailingEntryStream(
+	ctx context.Context,
+	sqliteSink *SQLiteSink,
 	jsonlSink *JSONLSink,
+	pubKey ed25519.PublicKey,
+	tailSeq uint64,
 ) error {
-	sqlReport := VerifyChain(sqliteEntries, pubKey, 1, GenesisHash)
-	if !sqlReport.Valid {
+	sqlIter, err := sqliteSink.OpenStreamUpToSeq(ctx, 0)
+	if err != nil {
+		return kernel.WrapError(kernel.ErrAuditFailure, "NewLedger", "failed opening sqlite stream for reconciliation")
+	}
+	jsonlIter := openJSONLAllStream(jsonlSink.basePath, jsonlSink.maxBackups)
+	rep, vErr := verifyDualSinkStreams(ctx, sqlIter, jsonlIter, pubKey, true)
+	_ = sqlIter.Close()
+	_ = jsonlIter.Close()
+	if vErr != nil {
+		return kernel.WrapError(kernel.ErrAuditFailure, "NewLedger", "stream reconciliation check failed: "+vErr.Error())
+	}
+	if !rep.Valid {
 		return kernel.WrapError(
 			kernel.ErrAuditTampered,
 			"NewLedger",
-			fmt.Sprintf("sqlite integrity check failed at seq %d: %s", sqlReport.BrokenAtSeq, sqlReport.FailureReason),
+			fmt.Sprintf("dual-sink reconciliation check failed at seq %d: %s", rep.BrokenAtSeq, rep.FailureReason),
 		)
 	}
-	if len(jsonlEntries) > 0 {
-		prefixReport := VerifyDualSink(sqliteEntries[:len(sqliteEntries)-1], jsonlEntries, pubKey)
-		if !prefixReport.Valid {
-			return kernel.WrapError(
-				kernel.ErrAuditTampered,
-				"NewLedger",
-				fmt.Sprintf("dual-sink prefix check failed at seq %d: %s", prefixReport.BrokenAtSeq, prefixReport.FailureReason),
-			)
-		}
+	tailEntry, ok, err := sqliteSink.ReadBySeq(ctx, tailSeq)
+	if err != nil || !ok {
+		return kernel.WrapError(kernel.ErrAuditFailure, "NewLedger", "failed reading trailing sqlite entry for reconciliation")
 	}
-	if err := jsonlSink.Append(sqliteEntries[len(sqliteEntries)-1]); err != nil {
+	if err := jsonlSink.Append(tailEntry); err != nil {
 		return kernel.WrapError(kernel.ErrAuditFailure, "NewLedger", "failed reconciling trailing entry to jsonl: "+err.Error())
 	}
 	return nil

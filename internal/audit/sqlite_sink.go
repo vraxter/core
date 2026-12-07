@@ -122,6 +122,94 @@ func (s *SQLiteSink) MaxSeq(ctx context.Context) (uint64, error) {
 	return uint64(maxSeq.Int64), nil
 }
 
+// ReadBySeq fetches a single audit entry by exact sequence number in O(1) RAM.
+func (s *SQLiteSink) ReadBySeq(ctx context.Context, seq uint64) (kernel.AuditEntry, bool, error) {
+	entries, err := queryEntriesFromSQL(ctx, s.db.SQL(), "SELECT "+auditSelectCols+" FROM audit_entries WHERE seq = ?", seq)
+	if err != nil {
+		return kernel.AuditEntry{}, false, err
+	}
+	if len(entries) == 0 {
+		return kernel.AuditEntry{}, false, nil
+	}
+	return entries[0], true, nil
+}
+
+// OpenStreamUpToSeq opens an O(1)-RAM streaming cursor over SQLite audit entries
+// with seq <= maxSeq (or all entries if maxSeq == 0) ordered by seq ASC.
+func (s *SQLiteSink) OpenStreamUpToSeq(ctx context.Context, maxSeq uint64) (auditEntryIter, error) {
+	return OpenStreamFromSQL(ctx, s.db.SQL(), maxSeq)
+}
+
+// OpenStreamFromSQL opens a streaming *sql.Rows iterator for any *sql.DB.
+func OpenStreamFromSQL(ctx context.Context, sqlDB *sql.DB, maxSeq uint64) (auditEntryIter, error) {
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if maxSeq > 0 {
+		rows, err = sqlDB.QueryContext(ctx, "SELECT "+auditSelectCols+" FROM audit_entries WHERE seq <= ? ORDER BY seq ASC", maxSeq)
+	} else {
+		rows, err = sqlDB.QueryContext(ctx, "SELECT "+auditSelectCols+" FROM audit_entries ORDER BY seq ASC")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query audit_entries stream: %w", err)
+	}
+	return &sqliteEntryIter{rows: rows}, nil
+}
+
+type sqliteEntryIter struct {
+	rows *sql.Rows
+}
+
+func (it *sqliteEntryIter) Next() (kernel.AuditEntry, bool, error) {
+	if !it.rows.Next() {
+		if err := it.rows.Err(); err != nil {
+			return kernel.AuditEntry{}, false, fmt.Errorf("iterate audit_entries: %w", err)
+		}
+		return kernel.AuditEntry{}, false, nil
+	}
+	e, err := scanAuditRow(it.rows)
+	if err != nil {
+		return kernel.AuditEntry{}, false, err
+	}
+	return e, true, nil
+}
+
+func (it *sqliteEntryIter) Close() error {
+	if it == nil || it.rows == nil {
+		return nil
+	}
+	return it.rows.Close()
+}
+
+func scanAuditRow(rows *sql.Rows) (kernel.AuditEntry, error) {
+	var (
+		e           kernel.AuditEntry
+		tsNano      int64
+		roleStr     string
+		kindStr     string
+		payloadText string
+	)
+	err := rows.Scan(
+		&e.Seq, &e.ID, &tsNano, &e.PrevHash, &e.EntryHash, &e.Signature,
+		&e.TenantID, &e.VerticalID, &e.PrincipalID, &roleStr,
+		&kindStr, &e.DecisionID, &e.ApprovalID, &e.ActionHash, &e.ParentEventID, &e.CorrelationID,
+		&e.ConfigHash, &e.PolicyHash, &e.ExecutionContextHash, &e.KernelVersion,
+		&e.ObjectiveID, &e.PlanHash, &e.RequestedBy, &e.ApprovedBy, &e.SkillVersion, &e.WASMSHA256,
+		&e.EventID, &e.Source, &e.NodeID, &e.OriginatingClient, &e.Summary, &payloadText,
+	)
+	if err != nil {
+		return kernel.AuditEntry{}, fmt.Errorf("scan audit entry: %w", err)
+	}
+	e.Timestamp = time.Unix(0, tsNano).UTC()
+	e.PrincipalRole = kernel.Role(roleStr)
+	e.Kind = kernel.AuditEventKind(kindStr)
+	if payloadText != "" {
+		e.Payload = json.RawMessage(payloadText)
+	}
+	return e, nil
+}
+
 // ReadAllFromSQL reads all audit entries from any *sql.DB (including read-only
 // offline handles opened by VerifyOffline).
 func ReadAllFromSQL(ctx context.Context, sqlDB *sql.DB) ([]kernel.AuditEntry, error) {
@@ -137,29 +225,9 @@ func queryEntriesFromSQL(ctx context.Context, sqlDB *sql.DB, q string, args ...a
 
 	var entries []kernel.AuditEntry
 	for rows.Next() {
-		var (
-			e           kernel.AuditEntry
-			tsNano      int64
-			roleStr     string
-			kindStr     string
-			payloadText string
-		)
-		err := rows.Scan(
-			&e.Seq, &e.ID, &tsNano, &e.PrevHash, &e.EntryHash, &e.Signature,
-			&e.TenantID, &e.VerticalID, &e.PrincipalID, &roleStr,
-			&kindStr, &e.DecisionID, &e.ApprovalID, &e.ActionHash, &e.ParentEventID, &e.CorrelationID,
-			&e.ConfigHash, &e.PolicyHash, &e.ExecutionContextHash, &e.KernelVersion,
-			&e.ObjectiveID, &e.PlanHash, &e.RequestedBy, &e.ApprovedBy, &e.SkillVersion, &e.WASMSHA256,
-			&e.EventID, &e.Source, &e.NodeID, &e.OriginatingClient, &e.Summary, &payloadText,
-		)
+		e, err := scanAuditRow(rows)
 		if err != nil {
-			return nil, fmt.Errorf("scan audit entry: %w", err)
-		}
-		e.Timestamp = time.Unix(0, tsNano).UTC()
-		e.PrincipalRole = kernel.Role(roleStr)
-		e.Kind = kernel.AuditEventKind(kindStr)
-		if payloadText != "" {
-			e.Payload = json.RawMessage(payloadText)
+			return nil, err
 		}
 		entries = append(entries, e)
 	}

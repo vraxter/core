@@ -285,8 +285,8 @@ func VerifyDualSink(
 	return sqlReport
 }
 
-// VerifyOffline opens SQLite in strict read-only mode and reads all rotated
-// JSONL files to verify the forensic chain using only the Ed25519 public key.
+// VerifyOffline opens SQLite in strict read-only mode and streams all rotated
+// JSONL files in O(1) RAM to verify the forensic chain using only the Ed25519 public key.
 func VerifyOffline(
 	ctx context.Context,
 	sqlitePath, jsonlPath string,
@@ -299,17 +299,14 @@ func VerifyOffline(
 	}
 	defer sqlDB.Close()
 
-	sqliteEntries, err := ReadAllFromSQL(ctx, sqlDB)
+	sqlIter, err := OpenStreamFromSQL(ctx, sqlDB, 0)
 	if err != nil {
 		return kernel.VerificationReport{}, err
 	}
-	jsonlEntries, err := ReadAllJSONL(jsonlPath, maxBackups)
-	if err != nil {
-		return kernel.VerificationReport{
-			Valid:              false,
-			FailureReason:      "jsonl sink read failed: " + err.Error(),
-			DualSinkConsistent: false,
-		}, nil
-	}
-	return VerifyDualSink(sqliteEntries, jsonlEntries, pubKey), nil
+	defer sqlIter.Close()
+
+	jsonlIter := openJSONLAllStream(jsonlPath, maxBackups)
+	defer jsonlIter.Close()
+
+	return verifyDualSinkStreams(ctx, sqlIter, jsonlIter, pubKey, false)
 }

@@ -1,15 +1,9 @@
 package audit
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/vraxter/core/internal/crypto"
@@ -34,85 +28,6 @@ type verifyFlight struct {
 	done   chan struct{}
 	report kernel.VerificationReport
 	err    error
-}
-
-// ReadSnapshot reads all rotated JSONL backup files plus the exact committed
-// prefix [0, activeSizeLimit) of the active JSONL file under rotMu.RLock.
-// Normal non-rotating Append writes proceed concurrently without blocking.
-func (s *JSONLSink) ReadSnapshot(activeSizeLimit int64, expectedRotGen uint64) ([]kernel.AuditEntry, bool, error) {
-	s.rotMu.RLock()
-	defer s.rotMu.RUnlock()
-
-	if s.rotGen != expectedRotGen {
-		return nil, false, errJSONLRotated
-	}
-
-	var entries []kernel.AuditEntry
-	for i := s.maxBackups; i >= 1; i-- {
-		p := backupPath(s.basePath, i)
-		if _, err := os.Stat(p); err == nil {
-			fileEntries, err := readSingleJSONLFile(p)
-			if err != nil {
-				return nil, false, err
-			}
-			entries = append(entries, fileEntries...)
-		}
-	}
-
-	f, err := os.Open(s.basePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) && activeSizeLimit == 0 {
-			return entries, false, nil
-		}
-		return nil, false, fmt.Errorf("open active jsonl %s: %w", s.basePath, err)
-	}
-	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return nil, false, fmt.Errorf("stat active jsonl %s: %w", s.basePath, err)
-	}
-	if info.Size() < activeSizeLimit {
-		return nil, false, kernel.WrapError(
-			kernel.ErrAuditTampered,
-			"JSONLSink.ReadSnapshot",
-			fmt.Sprintf("active JSONL truncated: size %d < committed snapshot %d", info.Size(), activeSizeLimit),
-		)
-	}
-	activeEntries, err := readJSONLFromReader(io.LimitReader(f, activeSizeLimit), filepath.Base(s.basePath))
-	if err != nil {
-		return nil, false, err
-	}
-	entries = append(entries, activeEntries...)
-	return entries, info.Size() > activeSizeLimit, nil
-}
-
-func readJSONLFromReader(r io.Reader, name string) ([]kernel.AuditEntry, error) {
-	var entries []kernel.AuditEntry
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64*1024), maxJSONLLineBytes)
-	lineNum := 0
-	for scanner.Scan() {
-		lineNum++
-		text := strings.TrimSpace(scanner.Text())
-		if text == "" {
-			continue
-		}
-		var e kernel.AuditEntry
-		if err := json.Unmarshal([]byte(text), &e); err != nil {
-			return nil, kernel.WrapError(
-				kernel.ErrAuditTampered,
-				"readJSONLFromReader",
-				fmt.Sprintf("corrupted JSONL at %s line %d", name, lineNum),
-			)
-		}
-		e.Timestamp = e.Timestamp.UTC()
-		entries = append(entries, e)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan jsonl %s: %w", name, err)
-	}
-	return entries, nil
 }
 
 func (l *Ledger) takeSnapshot() ledgerSnapshot {
@@ -220,10 +135,6 @@ func (l *Ledger) joinOrStartVerifyFlight(ctx context.Context, snap ledgerSnapsho
 }
 
 func (l *Ledger) executeSnapshotVerify(ctx context.Context, snap ledgerSnapshot) (kernel.VerificationReport, error) {
-	sqliteEntries, err := l.sqliteSink.ReadUpToSeq(ctx, snap.seq)
-	if err != nil {
-		return kernel.VerificationReport{}, err
-	}
 	if snap.seq == 0 {
 		maxSeq, maxErr := l.sqliteSink.MaxSeq(ctx)
 		if maxErr != nil {
@@ -239,7 +150,7 @@ func (l *Ledger) executeSnapshotVerify(ctx context.Context, snap ledgerSnapshot)
 		}
 	}
 
-	jsonlEntries, hasTrailing, err := l.jsonlSink.ReadSnapshot(snap.activeSize, snap.rotGen)
+	jsonlIter, hasTrailing, err := openJSONLSnapshotStream(l.jsonlSink, snap.activeSize, snap.rotGen)
 	if err != nil {
 		if errors.Is(err, errJSONLRotated) {
 			return kernel.VerificationReport{}, errJSONLRotated
@@ -250,6 +161,8 @@ func (l *Ledger) executeSnapshotVerify(ctx context.Context, snap ledgerSnapshot)
 			DualSinkConsistent: false,
 		}, nil
 	}
+	defer jsonlIter.Close()
+
 	if hasTrailing && l.currentSeq() == snap.seq {
 		return kernel.VerificationReport{
 			Valid:              false,
@@ -259,7 +172,22 @@ func (l *Ledger) executeSnapshotVerify(ctx context.Context, snap ledgerSnapshot)
 		}, nil
 	}
 
-	report := VerifyDualSink(sqliteEntries, jsonlEntries, l.publicKey)
+	// Open SQLite cursor bounded strictly to snap.seq (0 yields empty stream for empty snapshot).
+	var sqlIter auditEntryIter
+	if snap.seq == 0 {
+		sqlIter = emptyAuditIter{}
+	} else {
+		sqlIter, err = l.sqliteSink.OpenStreamUpToSeq(ctx, snap.seq)
+		if err != nil {
+			return kernel.VerificationReport{}, err
+		}
+		defer sqlIter.Close()
+	}
+
+	report, err := verifyDualSinkStreams(ctx, sqlIter, jsonlIter, l.publicKey, false)
+	if err != nil {
+		return kernel.VerificationReport{}, err
+	}
 	if report.Valid {
 		if report.LastSeq != snap.seq || (snap.seq > 0 && !crypto.ConstantTimeEqual([]byte(report.LastHash), []byte(snap.hash))) {
 			report.Valid = false
@@ -270,3 +198,8 @@ func (l *Ledger) executeSnapshotVerify(ctx context.Context, snap ledgerSnapshot)
 	}
 	return report, nil
 }
+
+type emptyAuditIter struct{}
+
+func (emptyAuditIter) Next() (kernel.AuditEntry, bool, error) { return kernel.AuditEntry{}, false, nil }
+func (emptyAuditIter) Close() error                           { return nil }
