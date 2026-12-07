@@ -299,6 +299,22 @@ func VerifyOffline(
 	}
 	defer sqlDB.Close()
 
+	var quickCheck string
+	if err := sqlDB.QueryRowContext(ctx, `PRAGMA quick_check(1)`).Scan(&quickCheck); err != nil {
+		return kernel.VerificationReport{
+			Valid:              false,
+			FailureReason:      fmt.Sprintf("sqlite integrity quick_check failed: %v", err),
+			DualSinkConsistent: false,
+		}, nil
+	}
+	if quickCheck != "ok" {
+		return kernel.VerificationReport{
+			Valid:              false,
+			FailureReason:      fmt.Sprintf("sqlite integrity quick_check failed: %s", quickCheck),
+			DualSinkConsistent: false,
+		}, nil
+	}
+
 	sqlIter, err := OpenStreamFromSQL(ctx, sqlDB, 0)
 	if err != nil {
 		return kernel.VerificationReport{}, err

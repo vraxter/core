@@ -76,6 +76,9 @@ func VerifySignedApproval(
 	if expectedTicket.ExecutionContextHash != "" && !crypto.ConstantTimeEqual([]byte(obj.ExecutionContextHash), []byte(expectedTicket.ExecutionContextHash)) {
 		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "execution_context_hash mismatch")
 	}
+	if strings.TrimSpace(obj.PlanHash) != "" {
+		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "plan_hash mismatch: single-action approval ticket does not bind a plan_hash")
+	}
 	if !crypto.ConstantTimeEqual([]byte(obj.Nonce), []byte(expectedTicket.Nonce)) {
 		return kernel.WrapError(kernel.ErrApprovalSignatureInvalid, "VerifySignedApproval", "approval nonce mismatch")
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -186,5 +187,68 @@ func TestStreamVerify_BoundedHeapMemoryAtScale(t *testing.T) {
 	offRep, err := VerifyOffline(ctx, dbPath, jsonlPath, 5, pub)
 	if err != nil || !offRep.Valid || !offRep.DualSinkConsistent || offRep.EntriesChecked != n {
 		t.Fatalf("post-reconcile VerifyOffline failed: rep=%+v err=%v", offRep, err)
+	}
+}
+
+func TestVerifyOffline_DetectsCorruptedNonAuditSQLitePage(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "state.db")
+	jsonlPath := filepath.Join(dir, "audit.jsonl")
+
+	db, err := storage.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink, err := OpenJSONLSink(jsonlPath, 1<<20, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLedger(ctx, db, sink, priv, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := l.Append(ctx, kernel.AuditEntryInput{
+			TenantID: "default", VerticalID: "sec", PrincipalID: "op",
+			PrincipalRole: kernel.RoleOperator, Kind: kernel.AuditActionIntent,
+			Summary: fmt.Sprintf("entry-%d", i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = l.Close()
+	_, _ = db.SQL().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_ = db.Close()
+
+	// Baseline offline verification must pass.
+	okRep, err := VerifyOffline(ctx, dbPath, jsonlPath, 3, pub)
+	if err != nil || !okRep.Valid {
+		t.Fatalf("baseline VerifyOffline failed: rep=%+v err=%v", okRep, err)
+	}
+
+	// Corrupt page 2 (non-audit page such as schema_migrations) via controlled bit-flips.
+	raw, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) < 4200 {
+		t.Fatalf("expected SQLite file >= 4200 bytes, got %d", len(raw))
+	}
+	for i := 4096; i < 4200; i++ {
+		raw[i] ^= 0xAA
+	}
+	if err := os.WriteFile(dbPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// DEF-P5-02 regression: VerifyOffline MUST fail closed via PRAGMA quick_check(1).
+	badRep, err := VerifyOffline(ctx, dbPath, jsonlPath, 3, pub)
+	if err == nil && badRep.Valid {
+		t.Fatalf("VerifyOffline MUST reject corrupted SQLite database (non-audit page bit-flip), got valid=true rep=%+v", badRep)
 	}
 }

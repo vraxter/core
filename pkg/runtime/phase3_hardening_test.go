@@ -159,6 +159,7 @@ func TestPhase3_HITLBindingPersistenceAttributionAndRevocation(t *testing.T) {
 		{"wrong_policy_hash", func(o *kernel.SignedApprovalObject) { o.PolicyHash = "bad-policy" }},
 		{"wrong_nonce", func(o *kernel.SignedApprovalObject) { o.Nonce = "wrong-nonce" }},
 		{"wrong_decision_id", func(o *kernel.SignedApprovalObject) { o.DecisionID = "other-dec" }},
+		{"unexpected_plan_hash", func(o *kernel.SignedApprovalObject) { o.PlanHash = "evil-plan" }},
 		{"expired", func(o *kernel.SignedApprovalObject) { o.ExpiresAt = now.Add(-time.Second).Format(time.RFC3339Nano) }},
 	}
 	for _, tc := range mutations {
