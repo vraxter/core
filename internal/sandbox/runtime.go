@@ -262,7 +262,7 @@ func (r *Runtime) Invoke(ctx context.Context, tenantID, verticalID, name string,
 		var exitErr *wzerosys.ExitError
 		if !(errors.As(runErr, &exitErr) && exitErr.ExitCode() == 0) {
 			return kernel.ActionResult{Status: kernel.ActionStatusFailed, Usage: usage, CompletedAt: time.Now().UTC()},
-				classifyWASMError(execCtx, runErr, mod, qfs, sk.manifest.Limits.MaxFuel)
+				attachScrubbedStderr(classifyWASMError(execCtx, runErr, mod, qfs, sk.manifest.Limits.MaxFuel), stderrBuf.Bytes(), secretScope)
 		}
 	}
 	if qfs.QuotaBreached() {

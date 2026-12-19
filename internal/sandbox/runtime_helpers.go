@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"time"
@@ -318,4 +319,25 @@ func canLoadBundleForScope(manifestTenant, manifestVertical, principalTenant, pr
 		return true
 	}
 	return manifestTenant == kernel.DefaultTenantID && manifestVertical == reusableHubVerticalID
+}
+
+// attachScrubbedStderr appends a bounded, SecretBroker-scrubbed stderr snippet
+// to WASM execution errors so operators see actionable skill diagnostics
+// (e.g. invalid input reasons) without ever leaking secrets.
+func attachScrubbedStderr(err error, rawStderr []byte, secrets *InvocationSecrets) error {
+	if err == nil || len(rawStderr) == 0 {
+		return err
+	}
+	cleaned := rawStderr
+	if secrets != nil {
+		cleaned = secrets.ScrubBytes(cleaned)
+	}
+	msg := strings.Join(strings.Fields(string(cleaned)), " ")
+	if msg == "" {
+		return err
+	}
+	if len(msg) > 240 {
+		msg = msg[:240] + "..."
+	}
+	return fmt.Errorf("%w: %s", err, msg)
 }
