@@ -288,11 +288,13 @@ func TestP3_SoakSustainedMixedWorkload(t *testing.T) {
 		}
 	}()
 
-	// Dedicated HITL approval + personal Ed25519 signing worker
+	// Dedicated HITL approval + personal Ed25519 signing worker.
+	// Always execute at least one full iteration even on slow -race CI runners
+	// where the first WASM + Ed25519 cycle can exceed a short soak window.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for runCtx.Err() == nil {
+		for iter := 0; iter == 0 || runCtx.Err() == nil; iter++ {
 			res, err := k.ExecuteSkill(ctx, kernel.ExecuteSkillRequest{
 				Principal: alice, SkillName: "soak_mutate", Input: json.RawMessage(`{"k":"v"}`),
 			})
@@ -335,19 +337,26 @@ func TestP3_SoakSustainedMixedWorkload(t *testing.T) {
 		}
 	}()
 
-	// Concurrent mixed workload workers (direct skills, 2-node DAGs, denied skills)
+	// Concurrent mixed workload workers (direct skills, 2-node DAGs, denied skills).
+	// Partition across 3 classes (mod 3) and guarantee each worker runs enough
+	// initial iterations so all 3 workload classes always execute even under
+	// heavy -race instrumentation on slow CI runners.
 	workers := *soakWorkers
 	if workers < 1 {
 		workers = 1
+	}
+	minIters := 1
+	if workers < 3 {
+		minIters = 3
 	}
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			for i := 0; runCtx.Err() == nil; i++ {
+			for i := 0; i < minIters || runCtx.Err() == nil; i++ {
 				t0 := time.Now()
-				switch (i + id) % 5 {
-				case 0, 1:
+				switch (i + id) % 3 {
+				case 0:
 					res, err := k.ExecuteSkill(ctx, kernel.ExecuteSkillRequest{
 						Principal: alice, SkillName: "soak_scan", Input: json.RawMessage(`{}`),
 					})
@@ -356,7 +365,7 @@ func TestP3_SoakSustainedMixedWorkload(t *testing.T) {
 					} else {
 						objOK.Add(1)
 					}
-				case 2, 3:
+				case 1:
 					res, err := k.CreateObjective(ctx, kernel.CreateObjectiveRequest{
 						Principal: alice, Title: fmt.Sprintf("soak-dag-%d-%d", id, i), Goal: "soak DAG",
 						AcceptanceCriteria: []kernel.AcceptanceCriterion{
@@ -380,7 +389,7 @@ func TestP3_SoakSustainedMixedWorkload(t *testing.T) {
 					} else {
 						dagOK.Add(1)
 					}
-				case 4:
+				case 2:
 					res, err := k.ExecuteSkill(ctx, kernel.ExecuteSkillRequest{
 						Principal: alice, SkillName: "soak_blocked",
 					})
