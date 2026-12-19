@@ -1142,8 +1142,8 @@ func TestNegativeHostcallsAndWASMBridge(t *testing.T) {
 	}
 	badProbe, _ := json.Marshal(HostProbeRequest{Host: "10.99.99.99", Port: 9, TimeoutMS: 200})
 	bpLen := writeReq(128, badProbe)
-	if code := bridge.wasmTCPProbe(ctx, mod, 128, bpLen, 4096, 1024); code != hostErrNetworkFailed {
-		t.Fatalf("wasmTCPProbe denied expected %d, got %d", hostErrNetworkFailed, code)
+	if code := bridge.wasmTCPProbe(ctx, mod, 128, bpLen, 4096, 1024); code != hostErrPolicyDenied {
+		t.Fatalf("wasmTCPProbe denied expected %d, got %d", hostErrPolicyDenied, code)
 	}
 	okProbe, _ := json.Marshal(HostProbeRequest{Host: httpHost, Port: uint16(httpPort), TimeoutMS: 1000})
 	opLen := writeReq(256, okProbe)

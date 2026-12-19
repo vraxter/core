@@ -3,6 +3,8 @@ package netshield
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"net"
 	"strconv"
 	"time"
@@ -20,6 +22,7 @@ type ProbeResult struct {
 	TLSVersion  string        `json:"tls_version,omitempty"`
 	PeerSubject string        `json:"peer_subject,omitempty"`
 	NotAfter    *time.Time    `json:"not_after,omitempty"`
+	VerifyError string        `json:"verify_error,omitempty"`
 }
 
 // TCPProbe tests TCP reachability strictly through the netshield Dialer.
@@ -90,7 +93,10 @@ func TLSProbe(ctx context.Context, dialer *Dialer, host string, port uint16, tim
 
 	tlsConn := tls.Client(rawConn, cfg)
 	if err := tlsConn.HandshakeContext(probeCtx); err != nil {
-		return ProbeResult{Latency: time.Since(start)}, err
+		return ProbeResult{
+			Latency:     time.Since(start),
+			VerifyError: classifyTLSError(err),
+		}, err
 	}
 	state := tlsConn.ConnectionState()
 	res := ProbeResult{
@@ -108,4 +114,25 @@ func TLSProbe(ctx context.Context, dialer *Dialer, host string, port uint16, tim
 		res.NotAfter = &exp
 	}
 	return res, nil
+}
+
+func classifyTLSError(err error) string {
+	var certInvalid x509.CertificateInvalidError
+	if errors.As(err, &certInvalid) {
+		switch certInvalid.Reason {
+		case x509.Expired:
+			return "x509: certificate expired or not yet valid"
+		default:
+			return "x509: certificate invalid (" + certInvalid.Error() + ")"
+		}
+	}
+	var hostErr x509.HostnameError
+	if errors.As(err, &hostErr) {
+		return "x509: hostname mismatch (" + hostErr.Error() + ")"
+	}
+	var unkAuth x509.UnknownAuthorityError
+	if errors.As(err, &unkAuth) {
+		return "x509: unknown or self-signed certificate authority"
+	}
+	return err.Error()
 }
