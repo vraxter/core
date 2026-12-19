@@ -6,6 +6,7 @@ package capability
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -108,12 +109,13 @@ func (r *Registry) Resolve(ctx context.Context, tenantID, verticalID, capability
 }
 
 func skillInfoToCapability(info kernel.SkillInfo, capID string) kernel.CapabilityMetadata {
-	readOnly := !info.Idempotency.Mutating
+	mutating := info.Idempotency.Mutating || len(info.SecretRefs) > 0
+	readOnly := !mutating
 	risk := "low"
 	switch {
-	case info.Idempotency.Mutating && info.TrustTier == kernel.TrustTierEphemeral:
+	case mutating && info.TrustTier == kernel.TrustTierEphemeral:
 		risk = "critical"
-	case info.Idempotency.Mutating:
+	case mutating:
 		risk = "high"
 	case info.TrustTier == kernel.TrustTierEphemeral:
 		risk = "medium"
@@ -129,6 +131,7 @@ func skillInfoToCapability(info kernel.SkillInfo, capID string) kernel.Capabilit
 		Description:     info.Description,
 		InputSchema:     info.InputSchema,
 		Limits:          info.Limits,
+		SecretRefs:      slices.Clone(info.SecretRefs),
 		Idempotency:     info.Idempotency,
 		ReadOnly:        readOnly,
 		RiskClass:       risk,

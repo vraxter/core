@@ -20,6 +20,7 @@ type CapabilityMetadata struct {
 	OutputSchema    json.RawMessage     `json:"output_schema,omitempty"`
 	Limits          ResourceLimits      `json:"limits"`
 	Network         NetworkPolicy       `json:"network"`
+	SecretRefs      []string            `json:"secret_refs,omitempty"`
 	Idempotency     IdempotencyContract `json:"idempotency,omitzero"`
 	ReadOnly        bool                `json:"read_only"`
 	RiskClass       string              `json:"risk_class"`
