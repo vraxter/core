@@ -41,8 +41,20 @@ func (r *Runtime) buildHostBridge(m kernel.SkillManifest, secrets *InvocationSec
 			if vErr != nil {
 				return nil, vErr
 			}
-			effDomains = intersectDomains(effDomains, vertPol.AllowedDomains)
-			effCIDRs = intersectPrefixes(effCIDRs, vertCIDRs)
+			// Reusable hub skills (e.g. http-security-audit, oidc-jwks-audit, tls-cert-audit)
+			// declare mode="allowlist" with empty allowed_domains/allowed_cidrs so the operator's
+			// signed vertical NetworkAllowlistConfig governs exact target destinations.
+			// When a skill explicitly narrows allowed_domains or allowed_cidrs, strictly intersect.
+			if len(effDomains) == 0 {
+				effDomains = append([]string(nil), vertPol.AllowedDomains...)
+			} else {
+				effDomains = intersectDomains(effDomains, vertPol.AllowedDomains)
+			}
+			if len(effCIDRs) == 0 {
+				effCIDRs = vertCIDRs
+			} else {
+				effCIDRs = intersectPrefixes(effCIDRs, vertCIDRs)
+			}
 			var portDisjoint bool
 			effPorts, portDisjoint = intersectPorts(effPorts, vertPol.AllowedPorts)
 			if portDisjoint {
