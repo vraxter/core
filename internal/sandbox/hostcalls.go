@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -178,7 +179,7 @@ func (b *HostBridge) wasmHTTPRequest(ctx context.Context, mod api.Module, reqPtr
 	}
 	resp, err := b.ExecHTTPRequest(ctx, req)
 	if err != nil {
-		return hostErrPolicyDenied
+		return classifyHostError(err)
 	}
 	return writeGuestJSON(mod, respPtr, respCap, resp)
 }
@@ -194,7 +195,7 @@ func (b *HostBridge) wasmTCPProbe(ctx context.Context, mod api.Module, reqPtr, r
 	}
 	res, err := b.ExecTCPProbe(ctx, req)
 	if err != nil {
-		return hostErrNetworkFailed
+		return classifyHostError(err)
 	}
 	return writeGuestJSON(mod, respPtr, respCap, res)
 }
@@ -210,9 +211,23 @@ func (b *HostBridge) wasmTLSProbe(ctx context.Context, mod api.Module, reqPtr, r
 	}
 	res, err := b.ExecTLSProbe(ctx, req)
 	if err != nil {
-		return hostErrNetworkFailed
+		return classifyHostError(err)
 	}
 	return writeGuestJSON(mod, respPtr, respCap, res)
+}
+
+func classifyHostError(err error) int32 {
+	switch {
+	case errors.Is(err, kernel.ErrInvalidInput):
+		return hostErrInvalidArgs
+	case errors.Is(err, kernel.ErrNetworkDenied),
+		errors.Is(err, kernel.ErrAirgapViolation),
+		errors.Is(err, kernel.ErrSSRFBlocked),
+		errors.Is(err, kernel.ErrSecretAccessDenied):
+		return hostErrPolicyDenied
+	default:
+		return hostErrNetworkFailed
+	}
 }
 
 func readGuestJSON(mod api.Module, ptr, length uint32) ([]byte, int32) {
