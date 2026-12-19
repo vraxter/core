@@ -218,6 +218,7 @@ func (e *Engine) Get(ctx context.Context, principal kernel.Principal, objectiveI
 	if err != nil {
 		return kernel.ObjectiveRunResult{}, err
 	}
+	e.reconcileExpiredHITL(ctx, &obj)
 	return e.buildResult(ctx, principal, obj, nil, obj.Status.IsTerminal())
 }
 
@@ -227,12 +228,19 @@ func (e *Engine) List(ctx context.Context, principal kernel.Principal, status ke
 	if err := principal.Validate(); err != nil {
 		return nil, err
 	}
-	return e.deps.Store.ListObjectives(ctx, kernel.ObjectiveFilter{
+	objs, err := e.deps.Store.ListObjectives(ctx, kernel.ObjectiveFilter{
 		TenantID:   principal.TenantID,
 		VerticalID: principal.VerticalID,
 		Status:     status,
 		Limit:      limit,
 	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range objs {
+		e.reconcileExpiredHITL(ctx, &objs[i])
+	}
+	return objs, nil
 }
 
 // ExportEvidence builds and signs a forensic EvidenceBundle for ANY Objective
