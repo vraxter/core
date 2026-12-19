@@ -1160,8 +1160,19 @@ func TestNegativeHostcallsAndWASMBridge(t *testing.T) {
 	}
 	tlsProbeReq, _ := json.Marshal(HostProbeRequest{Host: tlsHost, Port: uint16(tlsPort), TimeoutMS: 1000})
 	tpLen := writeReq(512, tlsProbeReq)
-	if code := bridge.wasmTLSProbe(ctx, mod, 512, tpLen, 4096, 1024); code != hostErrNetworkFailed {
-		t.Fatalf("wasmTLSProbe untrusted cert expected %d, got %d", hostErrNetworkFailed, code)
+	nTLS := bridge.wasmTLSProbe(ctx, mod, 512, tpLen, 4096, 1024)
+	if nTLS <= 0 {
+		t.Fatalf("wasmTLSProbe untrusted cert expected positive diagnostic JSON length, got %d", nTLS)
+	}
+	tlsJSON, ok := mod.Memory().Read(4096, uint32(nTLS))
+	if !ok || !strings.Contains(string(tlsJSON), `"verify_error"`) {
+		t.Fatalf("wasmTLSProbe untrusted cert expected verify_error JSON payload, got %q", string(tlsJSON))
+	}
+	// Non-TLS HTTP server port MUST still fail with hostErrNetworkFailed (-5).
+	nonTLSReq, _ := json.Marshal(HostProbeRequest{Host: httpHost, Port: uint16(httpPort), TimeoutMS: 1000})
+	ntLen := writeReq(640, nonTLSReq)
+	if code := bridge.wasmTLSProbe(ctx, mod, 640, ntLen, 4096, 1024); code != hostErrNetworkFailed {
+		t.Fatalf("wasmTLSProbe non-TLS port expected %d, got %d", hostErrNetworkFailed, code)
 	}
 }
 

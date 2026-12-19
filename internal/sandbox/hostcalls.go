@@ -211,6 +211,9 @@ func (b *HostBridge) wasmTLSProbe(ctx context.Context, mod api.Module, reqPtr, r
 	}
 	res, err := b.ExecTLSProbe(ctx, req)
 	if err != nil {
+		if res.Reachable && res.VerifyError != "" {
+			return writeGuestJSON(mod, respPtr, respCap, res)
+		}
 		return classifyHostError(err)
 	}
 	return writeGuestJSON(mod, respPtr, respCap, res)

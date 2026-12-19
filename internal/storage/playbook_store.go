@@ -147,12 +147,24 @@ func (ps *PlaybookStore) SearchPlaybooks(ctx context.Context, tenantID, vertical
 		limit = 10
 	}
 
-	ftsExpr := buildSafeFTS5Query(query)
-	if ftsExpr == "" {
-		return nil, nil
-	}
-
-	rows, err := ps.db.SQL().QueryContext(ctx, `
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if strings.TrimSpace(query) == "" {
+		rows, err = ps.db.SQL().QueryContext(ctx, `
+SELECT playbook_id, source_session_id, title, tags, key_version,
+       resolution_ciphertext, verified_by, created_at
+FROM playbooks
+WHERE tenant_id = ? AND vertical_id = ?
+ORDER BY created_at DESC
+LIMIT ?`, tID, vID, limit)
+	} else {
+		ftsExpr := buildSafeFTS5Query(query)
+		if ftsExpr == "" {
+			return nil, nil
+		}
+		rows, err = ps.db.SQL().QueryContext(ctx, `
 SELECT p.playbook_id, p.source_session_id, p.title, p.tags, p.key_version,
        p.resolution_ciphertext, p.verified_by, p.created_at
 FROM playbooks_fts f
@@ -160,6 +172,7 @@ INNER JOIN playbooks p ON p.playbook_id = f.playbook_id
 WHERE playbooks_fts MATCH ? AND p.tenant_id = ? AND p.vertical_id = ?
 ORDER BY bm25(playbooks_fts) ASC, p.created_at DESC
 LIMIT ?`, ftsExpr, tID, vID, limit)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("fts5 search playbooks: %w", err)
 	}

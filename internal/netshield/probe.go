@@ -93,19 +93,31 @@ func TLSProbe(ctx context.Context, dialer *Dialer, host string, port uint16, tim
 
 	tlsConn := tls.Client(rawConn, cfg)
 	if err := tlsConn.HandshakeContext(probeCtx); err != nil {
-		return ProbeResult{
+		res := ProbeResult{
+			Reachable:   isX509VerifyError(err),
 			Latency:     time.Since(start),
 			VerifyError: classifyTLSError(err),
-		}, err
+		}
+		if rawConn.RemoteAddr() != nil {
+			res.RemoteAddr = rawConn.RemoteAddr().String()
+		}
+		populateTLSState(&res, tlsConn.ConnectionState())
+		return res, err
 	}
-	state := tlsConn.ConnectionState()
 	res := ProbeResult{
-		Reachable:  true,
-		Latency:    time.Since(start),
-		TLSVersion: tls.VersionName(state.Version),
+		Reachable: true,
+		Latency:   time.Since(start),
 	}
 	if rawConn.RemoteAddr() != nil {
 		res.RemoteAddr = rawConn.RemoteAddr().String()
+	}
+	populateTLSState(&res, tlsConn.ConnectionState())
+	return res, nil
+}
+
+func populateTLSState(res *ProbeResult, state tls.ConnectionState) {
+	if state.Version != 0 {
+		res.TLSVersion = tls.VersionName(state.Version)
 	}
 	if len(state.PeerCertificates) > 0 {
 		leaf := state.PeerCertificates[0]
@@ -113,7 +125,13 @@ func TLSProbe(ctx context.Context, dialer *Dialer, host string, port uint16, tim
 		exp := leaf.NotAfter.UTC()
 		res.NotAfter = &exp
 	}
-	return res, nil
+}
+
+func isX509VerifyError(err error) bool {
+	var certInvalid x509.CertificateInvalidError
+	var hostErr x509.HostnameError
+	var unkAuth x509.UnknownAuthorityError
+	return errors.As(err, &certInvalid) || errors.As(err, &hostErr) || errors.As(err, &unkAuth)
 }
 
 func classifyTLSError(err error) string {
