@@ -120,13 +120,17 @@ func (r *Runtime) Load(ctx context.Context, principal kernel.Principal, bundle k
 	if err != nil {
 		return kernel.SkillInfo{}, err
 	}
-	if principal.TenantID != prepared.manifest.TenantID || principal.VerticalID != prepared.manifest.VerticalID {
+	if !canLoadBundleForScope(prepared.manifest.TenantID, prepared.manifest.VerticalID, principal.TenantID, principal.VerticalID) {
 		return kernel.SkillInfo{}, kernel.WrapError(
 			kernel.ErrPermissionDenied,
 			"sandbox.Runtime.Load",
 			"cross-tenant or cross-vertical skill bundle load denied",
 		)
 	}
+	// After signature verification succeeds against the untouched manifest,
+	// bind reusable Hub bundles into the authorized principal's (TenantID, VerticalID).
+	prepared.manifest.TenantID = principal.TenantID
+	prepared.manifest.VerticalID = principal.VerticalID
 	key := skillKey(prepared.manifest.TenantID, prepared.manifest.VerticalID, prepared.manifest.Name)
 	r.mu.Lock()
 	r.skills[key] = prepared

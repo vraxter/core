@@ -305,3 +305,17 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 func (c *cappedBuffer) Bytes() []byte {
 	return c.buf.Bytes()
 }
+
+const reusableHubVerticalID = "vraxter-sentinel"
+
+// canLoadBundleForScope allows loading a cryptographically verified skill bundle
+// when either its manifest scope matches the principal's (TenantID, VerticalID)
+// exactly, or the bundle was published in the canonical reusable Vraxter Hub
+// scope ("default" / "vraxter-sentinel"). Private tenant- or vertical-scoped
+// bundles always enforce an exact match fail-closed.
+func canLoadBundleForScope(manifestTenant, manifestVertical, principalTenant, principalVertical string) bool {
+	if manifestTenant == principalTenant && manifestVertical == principalVertical {
+		return true
+	}
+	return manifestTenant == kernel.DefaultTenantID && manifestVertical == reusableHubVerticalID
+}
