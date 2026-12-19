@@ -227,6 +227,8 @@ func (r *Runtime) Invoke(ctx context.Context, tenantID, verticalID, name string,
 	modCfg := wazero.NewModuleConfig().
 		WithName(sk.manifest.Name).
 		WithStartFunctions(). // Instantiate without running _start so globals remain inspectable after traps.
+		WithSysWalltime().    // Real host UTC wallclock so TLS expiry checks and compliance reports carry accurate timestamps.
+		WithSysNanotime().    // Monotonic nanotime for accurate latency_ms measurements.
 		WithFSConfig(fsCfg).
 		WithStdin(bytes.NewReader(inputJSON)).
 		WithStdout(stdoutBuf).

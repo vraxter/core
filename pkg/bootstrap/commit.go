@@ -226,9 +226,9 @@ func (s *Session) buildVerticalConfig(absDir, cfgAdminPubHex string, transportCf
 			},
 		},
 		DefaultSandboxLimits: kernel.ResourceLimits{
-			MaxFuel:        5_000_000,
-			MaxMemoryPages: 64,
-			Timeout:        10 * time.Second,
+			MaxFuel:        1_000_000_000,
+			MaxMemoryPages: 256,
+			Timeout:        15 * time.Second,
 			MaxDiskBytes:   1 << 20,
 			MaxFiles:       16,
 			MaxFileBytes:   256 << 10,
