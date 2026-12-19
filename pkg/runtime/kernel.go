@@ -205,12 +205,15 @@ func (k *Kernel) ResolveApproval(ctx context.Context, req kernel.ApprovalResolut
 		return res, nil, kernel.WrapError(kernel.ErrAuditFailure, "Kernel.ResolveApproval", auditErr.Error())
 	}
 
-	if res.PolicyDecision == nil || !res.PolicyDecision.Allowed {
-		return res, nil, nil
-	}
 	// Approvals originating from an Objective workflow node are executed once by
 	// ResumeObjective so DAG state, OperationStore, and verifiers never double-run.
 	if strings.HasPrefix(res.Ticket.Proposal.EventID, "obj-") {
+		if objID := strings.TrimSpace(res.Ticket.Proposal.CorrelationID); objID != "" {
+			_, _ = k.ResumeObjective(ctx, req.Approver, objID)
+		}
+		return res, nil, nil
+	}
+	if res.PolicyDecision == nil || !res.PolicyDecision.Allowed {
 		return res, nil, nil
 	}
 

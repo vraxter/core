@@ -69,11 +69,12 @@ func (e *Engine) executeReadyNode(
 	// 3. Single Trust Kernel PolicyGate evaluation.
 	decisionID := fmt.Sprintf("obj-%s-v%d-%s", obj.ObjectiveID, pv.PlanVersion, spec.NodeID)
 	proposal := kernel.ActionProposal{
-		ProposalID: uuid.NewString(),
-		TenantID:   obj.TenantID,
-		VerticalID: obj.VerticalID,
-		EventID:    decisionID,
-		Origin:     kernel.OriginFastPath,
+		ProposalID:    uuid.NewString(),
+		TenantID:      obj.TenantID,
+		VerticalID:    obj.VerticalID,
+		EventID:       decisionID,
+		CorrelationID: obj.ObjectiveID,
+		Origin:        kernel.OriginFastPath,
 		ActionKind: kernel.ActionKindWASMSkill,
 		Target:     firstNonEmpty(skillMeta.ProviderName, spec.Target),
 		Parameters: resolvedInput,

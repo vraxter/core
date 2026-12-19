@@ -35,7 +35,11 @@ func (e *Engine) syncPausedNodes(ctx context.Context, _ kernel.Principal, obj *k
 			if err != nil {
 				continue
 			}
-			switch tk.State {
+			state := tk.State
+			if state == kernel.ApprovalStatePending && !tk.ExpiresAt.IsZero() && !now.Before(tk.ExpiresAt) {
+				state = kernel.ApprovalStateExpired
+			}
+			switch state {
 			case kernel.ApprovalStateApproved, kernel.ApprovalStateConsumed:
 				nr.Status = kernel.NodeReady
 				nr.UpdatedAt = now
@@ -48,7 +52,7 @@ func (e *Engine) syncPausedNodes(ctx context.Context, _ kernel.Principal, obj *k
 				}
 			case kernel.ApprovalStateRejected, kernel.ApprovalStateExpired:
 				nr.Status = kernel.NodeFailed
-				nr.Error = fmt.Sprintf("approval %s %s", tk.ApprovalID, tk.State)
+				nr.Error = fmt.Sprintf("approval %s %s", tk.ApprovalID, state)
 				nr.UpdatedAt = now
 				_ = e.deps.Store.UpsertWorkflowNode(ctx, nr)
 			}
@@ -135,6 +139,46 @@ func (e *Engine) loadOperationsMap(ctx context.Context, states map[string]kernel
 	return out
 }
 
+func (e *Engine) reconcileExpiredHITL(ctx context.Context, obj *kernel.Objective) {
+	if obj == nil || obj.Status != kernel.ObjectivePausedHITL || obj.ActivePlanVersion <= 0 || e.deps.Approvals == nil {
+		return
+	}
+	nodes, err := e.deps.Store.ListWorkflowNodes(ctx, obj.TenantID, obj.VerticalID, obj.ObjectiveID, obj.ActivePlanVersion)
+	if err != nil {
+		return
+	}
+	now := e.deps.Clock().UTC()
+	var expiredErrs []string
+	for _, nr := range nodes {
+		if nr.Status != kernel.NodeAwaitingApproval || nr.ApprovalID == "" {
+			continue
+		}
+		tk, gErr := e.deps.Approvals.Get(ctx, obj.TenantID, obj.VerticalID, nr.ApprovalID)
+		if gErr != nil {
+			continue
+		}
+		expired := tk.State == kernel.ApprovalStateExpired ||
+			(tk.State == kernel.ApprovalStatePending && !tk.ExpiresAt.IsZero() && !now.Before(tk.ExpiresAt))
+		if !expired {
+			continue
+		}
+		nr.Status = kernel.NodeFailed
+		nr.Error = fmt.Sprintf("approval %s expired", tk.ApprovalID)
+		nr.UpdatedAt = now
+		_ = e.deps.Store.UpsertWorkflowNode(ctx, nr)
+		expiredErrs = append(expiredErrs, nr.Error)
+	}
+	if len(expiredErrs) == 0 {
+		return
+	}
+	reason := strings.Join(expiredErrs, "; ")
+	_ = e.deps.Store.UpdatePlanStatus(ctx, obj.TenantID, obj.VerticalID, obj.ObjectiveID, obj.ActivePlanVersion, kernel.WorkflowFailed, nil, nil, &now)
+	sysPrincipal := kernel.Principal{ID: "system:hitl-expiry", TenantID: obj.TenantID, VerticalID: obj.VerticalID, Role: kernel.RoleSecurityAdmin}
+	if res, fErr := e.finalizeObjective(ctx, sysPrincipal, *obj, kernel.ObjectiveFailed, reason, nil); fErr == nil {
+		*obj = res.Objective
+	}
+}
+
 func (e *Engine) finalizeObjective(
 	ctx context.Context,
 	principal kernel.Principal,
@@ -166,12 +210,15 @@ func (e *Engine) buildResult(ctx context.Context, principal kernel.Principal, ob
 	nodesByPlan := make(map[int][]kernel.WorkflowNodeRecord, len(plans))
 	allOps := make(map[string]kernel.OperationRecord)
 	var activeNodes []kernel.WorkflowNodeRecord
+	var activePV *kernel.PlanVersion
 	var targets []string
-	for _, pv := range plans {
+	for i := range plans {
+		pv := plans[i]
 		nl, _ := e.deps.Store.ListWorkflowNodes(ctx, obj.TenantID, obj.VerticalID, obj.ObjectiveID, pv.PlanVersion)
 		nodesByPlan[pv.PlanVersion] = nl
 		if pv.PlanVersion == obj.ActivePlanVersion {
 			activeNodes = nl
+			activePV = &plans[i]
 		}
 		for _, nr := range nl {
 			if nr.OperationID != "" && e.deps.OpStore != nil {
@@ -185,6 +232,13 @@ func (e *Engine) buildResult(ctx context.Context, principal kernel.Principal, ob
 				targets = append(targets, sp.Target)
 			}
 		}
+	}
+	if len(criteria) == 0 && len(obj.AcceptanceCriteria) > 0 && activePV != nil {
+		nodeMap := make(map[string]kernel.WorkflowNodeRecord, len(activeNodes))
+		for _, nr := range activeNodes {
+			nodeMap[nr.NodeID] = nr
+		}
+		criteria = Evaluate(obj, *activePV, nodeMap, allOps, nil, false).CriteriaResults
 	}
 	res := kernel.ObjectiveRunResult{
 		Objective:       obj,
