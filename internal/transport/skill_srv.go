@@ -107,6 +107,18 @@ func (s *skillService) ExecuteSkill(ctx context.Context, req *vraxterv1.ExecuteS
 	}, nil
 }
 
+const reusableHubVerticalID = "vraxter-sentinel"
+
+// canAcceptBundleScope mirrors sandbox.canLoadBundleForScope: exact
+// (TenantID, VerticalID) match or canonical reusable Vraxter Hub scope
+// ("default" / "vraxter-sentinel"). Private cross-tenant bundles fail closed.
+func canAcceptBundleScope(manifestTenant, manifestVertical, expectedTenant, expectedVertical string) bool {
+	if manifestTenant == expectedTenant && manifestVertical == expectedVertical {
+		return true
+	}
+	return manifestTenant == kernel.DefaultTenantID && manifestVertical == reusableHubVerticalID
+}
+
 func decodeSkillBundle(rawManifest, wasmBytes []byte, expectedTenant, expectedVertical string) (kernel.SkillBundle, error) {
 	if len(rawManifest) == 0 || len(wasmBytes) == 0 {
 		return kernel.SkillBundle{}, kernel.WrapError(kernel.ErrInvalidInput, "decodeSkillBundle", "manifest_json and wasm_bytes are required")
@@ -116,7 +128,7 @@ func decodeSkillBundle(rawManifest, wasmBytes []byte, expectedTenant, expectedVe
 		return kernel.SkillBundle{}, kernel.WrapError(kernel.ErrInvalidInput, "decodeSkillBundle", "invalid manifest JSON")
 	}
 	m.Normalize()
-	if m.TenantID != expectedTenant || m.VerticalID != expectedVertical {
+	if !canAcceptBundleScope(m.TenantID, m.VerticalID, expectedTenant, expectedVertical) {
 		return kernel.SkillBundle{}, kernel.WrapError(kernel.ErrPermissionDenied, "decodeSkillBundle", "bundle manifest tenant/vertical mismatch")
 	}
 	return kernel.SkillBundle{
