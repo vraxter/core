@@ -279,9 +279,13 @@ func (k *Kernel) LoadSkill(ctx context.Context, principal kernel.Principal, bund
 		err := kernel.WrapError(kernel.ErrPermissionDenied, "Kernel.LoadSkill", "loading skill bundles requires security_admin role")
 		return k.auditSkillLoadDenied(ctx, targetTenant, targetVertical, principal, manifest.Name, err)
 	}
-	if principal.TenantID != targetTenant || principal.VerticalID != targetVertical {
+	reusableHub := targetTenant == kernel.DefaultTenantID && targetVertical == "vraxter-sentinel"
+	if !reusableHub && (principal.TenantID != targetTenant || principal.VerticalID != targetVertical) {
 		err := kernel.WrapError(kernel.ErrPermissionDenied, "Kernel.LoadSkill", "cross-tenant or cross-vertical skill bundle load denied")
 		return k.auditSkillLoadDenied(ctx, targetTenant, targetVertical, principal, manifest.Name, err)
+	}
+	if reusableHub {
+		targetTenant, targetVertical = principal.TenantID, principal.VerticalID
 	}
 
 	// Pre-verify cryptographically and statically without mutating registry.
