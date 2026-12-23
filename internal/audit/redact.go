@@ -10,9 +10,17 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 const redactedToken = "[REDACTED]"
+
+// basicAuthPattern matches HTTP Basic credentials either preceded by an
+// Authorization/Proxy-Authorization header (always redacted fail-closed) or
+// standalone "Basic <token>" where the token is verified as Base64-encoded
+// "user:pass" credentials so ordinary English prose like "Basic Application"
+// is never over-redacted.
+var basicAuthPattern = regexp.MustCompile(`(?i)((?:(?:proxy-)?authorization\s*:\s*)?)\b(basic\s+)([A-Za-z0-9+/]+=*)`)
 
 // Redactor scrubs known secret patterns, sensitive JSON keys, and dynamically
 // registered live secret values so plaintext credentials never reach audit logs.
@@ -27,7 +35,6 @@ func NewRedactor() *Redactor {
 	rawPatterns := []string{
 		`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`,
 		`(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*`,
-		`(?i)(basic\s+)[A-Za-z0-9+/]+=*`,
 		`\bsk-ant-[A-Za-z0-9\-_]{16,}\b`,
 		`\bsk-(?:proj-)?[A-Za-z0-9\-_]{16,}\b`,
 		`\bAIza[0-9A-Za-z\-_]{20,}\b`,
@@ -98,7 +105,7 @@ func (r *Redactor) RedactString(s string) string {
 	}
 	for i, re := range r.patterns {
 		switch i {
-		case 1, 2: // Bearer / Basic preserve prefix
+		case 1: // Bearer preserves prefix
 			out = re.ReplaceAllString(out, "${1}"+redactedToken)
 		case len(r.patterns) - 1: // URL userinfo preserves scheme
 			out = re.ReplaceAllString(out, "${1}"+redactedToken+"@")
@@ -106,7 +113,62 @@ func (r *Redactor) RedactString(s string) string {
 			out = re.ReplaceAllString(out, redactedToken)
 		}
 	}
+	out = redactBasicAuth(out)
 	return out
+}
+
+func redactBasicAuth(s string) string {
+	matches := basicAuthPattern.FindAllStringSubmatchIndex(s, -1)
+	if len(matches) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, m := range matches {
+		b.WriteString(s[last:m[0]])
+		authHeader := s[m[2]:m[3]]
+		basicPrefix := s[m[4]:m[5]]
+		token := s[m[6]:m[7]]
+		if authHeader != "" || isBasicAuthCredentialToken(token) {
+			b.WriteString(authHeader)
+			b.WriteString(basicPrefix)
+			b.WriteString(redactedToken)
+		} else {
+			b.WriteString(s[m[0]:m[1]])
+		}
+		last = m[1]
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// isBasicAuthCredentialToken returns true iff token decodes as valid Base64
+// into printable UTF-8 containing a ":" separator (RFC 7617 userid:password).
+func isBasicAuthCredentialToken(token string) bool {
+	if len(token) < 4 {
+		return false
+	}
+	var decoded []byte
+	var err error
+	if strings.ContainsRune(token, '=') {
+		decoded, err = base64.StdEncoding.DecodeString(token)
+	} else {
+		decoded, err = base64.RawStdEncoding.DecodeString(token)
+	}
+	if err != nil || len(decoded) < 3 || !utf8.Valid(decoded) {
+		return false
+	}
+	colonIdx := strings.IndexByte(string(decoded), ':')
+	if colonIdx <= 0 {
+		return false
+	}
+	for _, r := range string(decoded) {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // RedactJSON recursively redacts sensitive object keys and string values while

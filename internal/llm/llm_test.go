@@ -448,3 +448,113 @@ func TestHardeningCircuitBreakerHalfOpenPanicAndEpochGeneration(t *testing.T) {
 		t.Fatalf("expected CircuitClosed after recovery probe, got %s", cb.State("acme", "secops", "openai"))
 	}
 }
+
+func TestOpenAICompatSchemaFeedbackRetry(t *testing.T) {
+	ctx := context.Background()
+
+	// Case 1: Simulated small local model (e.g. qwen2.5:3b) injects envelope fields
+	// tenant_id/vertical_id into proposal parameters on attempt 1, then self-corrects
+	// on attempt 2 after receiving strict schema validation feedback.
+	var (
+		mu       sync.Mutex
+		attempts int
+		secondRe string
+	)
+	repairSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		attempts++
+		cur := attempts
+		if cur == 2 {
+			secondRe = string(raw)
+		}
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if cur == 1 {
+			_, _ = w.Write([]byte(`{
+				"choices":[{"message":{"content":"{\"proposals\":[{\"action_kind\":\"wasm_skill\",\"target\":\"quarantine-process\",\"parameters\":{\"pid\":4242,\"tenant_id\":\"acme\",\"vertical_id\":\"sentinel\"},\"rationale\":\"suspicious exec\"}]}"}}],
+				"usage":{"prompt_tokens":100,"completion_tokens":40,"total_tokens":140}
+			}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"choices":[{"message":{"content":"{\"proposals\":[{\"action_kind\":\"wasm_skill\",\"target\":\"quarantine-process\",\"parameters\":{\"pid\":4242},\"rationale\":\"corrected without envelope fields\"}]}"}}],
+			"usage":{"prompt_tokens":160,"completion_tokens":35,"total_tokens":195}
+		}`))
+	}))
+	defer repairSrv.Close()
+
+	cfg := config.CognitiveConfig{
+		Enabled:              true,
+		Provider:             config.LLMProviderOllama,
+		Model:                "qwen2.5:3b",
+		BaseURL:              repairSrv.URL + "/v1",
+		AllowPrivateEndpoint: true,
+		RequestTimeout:       5 * time.Second,
+		MaxTokensPerCycle:    512,
+		TokenWindowBudget:    4096,
+		TokenWindowDuration:  time.Minute,
+	}
+	adapter, err := llm.NewOllamaAdapter(cfg, true, nil)
+	if err != nil {
+		t.Fatalf("NewOllamaAdapter: %v", err)
+	}
+
+	resp, err := adapter.Decide(ctx, sampleCognitiveRequest())
+	if err != nil {
+		t.Fatalf("expected guided schema repair retry to succeed, got %v", err)
+	}
+	mu.Lock()
+	gotAttempts := attempts
+	gotSecondReq := secondRe
+	mu.Unlock()
+	if gotAttempts != 2 {
+		t.Fatalf("expected exactly 2 attempts, got %d", gotAttempts)
+	}
+	if len(resp.Proposals) != 1 || resp.Proposals[0].Target != "quarantine-process" {
+		t.Fatalf("unexpected repaired proposals: %+v", resp.Proposals)
+	}
+	if resp.Usage.TotalTokens != 335 || resp.Usage.PromptTokens != 260 || resp.Usage.CompletionTokens != 75 {
+		t.Fatalf("expected accumulated token usage across both attempts (260/75/335), got %+v", resp.Usage)
+	}
+	if !json.Valid([]byte(gotSecondReq)) {
+		t.Fatalf("second request payload was not valid JSON")
+	}
+	var secondMap map[string]any
+	_ = json.Unmarshal([]byte(gotSecondReq), &secondMap)
+	msgs, _ := secondMap["messages"].([]any)
+	if len(msgs) < 4 {
+		t.Fatalf("expected assistant+repair user messages appended on retry, got %d messages", len(msgs))
+	}
+
+	// Case 2: Model persists in emitting invalid schema on retry -> must STILL fail closed!
+	var persistAttempts int
+	alwaysBadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		persistAttempts++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"choices":[{"message":{"content":"{\"proposals\":[{\"action_kind\":\"wasm_skill\",\"target\":\"quarantine-process\",\"parameters\":{\"pid\":4242,\"tenant_id\":\"acme\"}}]}"}}],
+			"usage":{"prompt_tokens":50,"completion_tokens":20,"total_tokens":70}
+		}`))
+	}))
+	defer alwaysBadSrv.Close()
+
+	badCfg := cfg
+	badCfg.BaseURL = alwaysBadSrv.URL + "/v1"
+	badAdapter, err := llm.NewOllamaAdapter(badCfg, true, nil)
+	if err != nil {
+		t.Fatalf("NewOllamaAdapter(alwaysBad): %v", err)
+	}
+	if _, err := badAdapter.Decide(ctx, sampleCognitiveRequest()); !errors.Is(err, kernel.ErrCognitiveInvalidOutput) {
+		t.Fatalf("persisting schema violation must fail closed with ErrCognitiveInvalidOutput, got %v", err)
+	}
+	mu.Lock()
+	gotPersist := persistAttempts
+	mu.Unlock()
+	if gotPersist != 2 {
+		t.Fatalf("expected bounded retry cap of 2 attempts, got %d", gotPersist)
+	}
+}
