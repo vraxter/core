@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,6 +14,8 @@ import (
 	"github.com/vraxter/core/internal/netshield"
 	"github.com/vraxter/core/pkg/kernel"
 )
+
+const maxSchemaRepairAttempts = 2
 
 // SecretResolver fetches an encrypted API key lazily scoped by (TenantID, VerticalID, Name).
 // Satisfied directly by *storage.SecretStore without coupling internal/llm to internal/storage.
@@ -154,11 +157,6 @@ func (c *openAICompatClient) Decide(ctx context.Context, req kernel.CognitiveReq
 		}
 	}
 
-	bodyBytes, err := json.Marshal(wireReq)
-	if err != nil {
-		return kernel.CognitiveResponse{}, kernel.WrapError(kernel.ErrInvalidInput, "openAICompatClient.Decide", "marshal request failed")
-	}
-
 	headers := map[string]string{
 		"Content-Type": "application/json",
 		"Accept":       "application/json",
@@ -168,59 +166,87 @@ func (c *openAICompatClient) Decide(ctx context.Context, req kernel.CognitiveReq
 	}
 
 	endpoint := c.cfg.BaseURL + "/chat/completions"
-	resp, err := c.cfg.HTTPClient.DoBounded(ctx, netshield.HTTPRequest{
-		Method:  http.MethodPost,
-		URL:     endpoint,
-		Headers: headers,
-		Body:    bodyBytes,
-	})
-	if err != nil {
-		return kernel.CognitiveResponse{}, err
-	}
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-		return kernel.CognitiveResponse{}, &RetryableError{
-			Err: fmt.Errorf("%s upstream HTTP %d", c.cfg.Provider, resp.StatusCode),
+	var totalUsage kernel.TokenUsage
+
+	for attempt := 0; attempt < maxSchemaRepairAttempts; attempt++ {
+		bodyBytes, err := json.Marshal(wireReq)
+		if err != nil {
+			return kernel.CognitiveResponse{}, kernel.WrapError(kernel.ErrInvalidInput, "openAICompatClient.Decide", "marshal request failed")
 		}
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return kernel.CognitiveResponse{}, kernel.WrapError(
-			kernel.ErrCognitiveInvalidOutput,
-			c.cfg.Provider+".Decide",
-			fmt.Sprintf("HTTP %d from cognitive endpoint", resp.StatusCode),
-		)
-	}
 
-	var parsed chatCompletionResponse
-	if err := json.Unmarshal(resp.Body, &parsed); err != nil {
-		return kernel.CognitiveResponse{}, kernel.WrapError(kernel.ErrCognitiveInvalidOutput, c.cfg.Provider+".Decide", "malformed provider JSON response")
-	}
-	if len(parsed.Choices) == 0 {
-		return kernel.CognitiveResponse{}, kernel.WrapError(kernel.ErrCognitiveInvalidOutput, c.cfg.Provider+".Decide", "provider returned zero choices")
-	}
+		resp, err := c.cfg.HTTPClient.DoBounded(ctx, netshield.HTTPRequest{
+			Method:  http.MethodPost,
+			URL:     endpoint,
+			Headers: headers,
+			Body:    bodyBytes,
+		})
+		if err != nil {
+			return kernel.CognitiveResponse{}, err
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			return kernel.CognitiveResponse{}, &RetryableError{
+				Err: fmt.Errorf("%s upstream HTTP %d", c.cfg.Provider, resp.StatusCode),
+			}
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return kernel.CognitiveResponse{}, kernel.WrapError(
+				kernel.ErrCognitiveInvalidOutput,
+				c.cfg.Provider+".Decide",
+				fmt.Sprintf("HTTP %d from cognitive endpoint", resp.StatusCode),
+			)
+		}
 
-	rawDecision, err := extractCompatDecisionPayload(parsed, c.cfg.Mode)
-	if err != nil {
+		var parsed chatCompletionResponse
+		if err := json.Unmarshal(resp.Body, &parsed); err != nil {
+			return kernel.CognitiveResponse{}, kernel.WrapError(kernel.ErrCognitiveInvalidOutput, c.cfg.Provider+".Decide", "malformed provider JSON response")
+		}
+		totalUsage.PromptTokens += parsed.Usage.PromptTokens
+		totalUsage.CompletionTokens += parsed.Usage.CompletionTokens
+		totalUsage.TotalTokens += parsed.Usage.TotalTokens
+		if len(parsed.Choices) == 0 {
+			return kernel.CognitiveResponse{}, kernel.WrapError(kernel.ErrCognitiveInvalidOutput, c.cfg.Provider+".Decide", "provider returned zero choices")
+		}
+
+		rawDecision, err := extractCompatDecisionPayload(parsed, c.cfg.Mode)
+		if err != nil {
+			return kernel.CognitiveResponse{}, err
+		}
+		decision, err := c.cfg.Validator.ParseAndValidateDecision(rawDecision, req)
+		if err == nil {
+			return kernel.CognitiveResponse{
+				Proposals:         decision.Proposals,
+				Artifacts:         decision.Artifacts,
+				AssistantMessage:  decision.AssistantMessage,
+				RequiresSynthesis: decision.RequiresSynthesis,
+				Usage:             totalUsage,
+				Provider:          c.cfg.Provider,
+				Model:             c.cfg.Model,
+				Latency:           time.Since(start),
+			}, nil
+		}
+
+		// Allow at most 1 guided self-correction retry when a model emits a
+		// schema violation (e.g. small local 3B models injecting envelope fields
+		// like tenant_id/vertical_id into proposal parameters). Strict validation
+		// remains 100% fail-closed on the retry.
+		if attempt+1 < maxSchemaRepairAttempts && errors.Is(err, kernel.ErrCognitiveInvalidOutput) {
+			wireReq.Messages = append(wireReq.Messages,
+				chatMessage{Role: "assistant", Content: string(rawDecision)},
+				chatMessage{Role: "user", Content: buildSchemaRepairPrompt(err)},
+			)
+			continue
+		}
 		return kernel.CognitiveResponse{}, err
 	}
-	decision, err := c.cfg.Validator.ParseAndValidateDecision(rawDecision, req)
-	if err != nil {
-		return kernel.CognitiveResponse{}, err
-	}
 
-	return kernel.CognitiveResponse{
-		Proposals:         decision.Proposals,
-		Artifacts:         decision.Artifacts,
-		AssistantMessage:  decision.AssistantMessage,
-		RequiresSynthesis: decision.RequiresSynthesis,
-		Usage: kernel.TokenUsage{
-			PromptTokens:     parsed.Usage.PromptTokens,
-			CompletionTokens: parsed.Usage.CompletionTokens,
-			TotalTokens:      parsed.Usage.TotalTokens,
-		},
-		Provider: c.cfg.Provider,
-		Model:    c.cfg.Model,
-		Latency:  time.Since(start),
-	}, nil
+	return kernel.CognitiveResponse{}, kernel.WrapError(kernel.ErrCognitiveInvalidOutput, c.cfg.Provider+".Decide", "cognitive decision failed schema validation")
+}
+
+func buildSchemaRepairPrompt(validationErr error) string {
+	return "Your previous JSON decision failed strict schema validation: " + validationErr.Error() +
+		". Return ONLY a corrected strict JSON object conforming to the schema. " +
+		"Do NOT include envelope fields (such as tenant_id or vertical_id) inside proposal parameters unless explicitly declared in the target input_schema, " +
+		"and only use declared targets, parameter properties, and secret_refs."
 }
 
 func (c *openAICompatClient) attachOptionalAuth(ctx context.Context, tenantID, verticalID string, headers map[string]string) error {

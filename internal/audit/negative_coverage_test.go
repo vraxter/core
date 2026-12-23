@@ -143,6 +143,8 @@ func TestRedactorAdversarialAndEdgeCases(t *testing.T) {
 		{"pem", "key=-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----", "MIIEpAIBAAKCAQEA", "[REDACTED]"},
 		{"bearer", "Authorization: Bearer tok_ABC123.def-456", "tok_ABC123", "Bearer [REDACTED]"},
 		{"basic", "Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA==", "Basic [REDACTED]"},
+		{"basic_proxy", "Proxy-Authorization: Basic YWRtaW46c2VjcmV0", "YWRtaW46c2VjcmV0", "Proxy-Authorization: Basic [REDACTED]"},
+		{"basic_standalone_b64", "creds Basic dXNlcjpwYXNzd29yZA== sent", "dXNlcjpwYXNzd29yZA==", "Basic [REDACTED]"},
 		{"anthropic", "k=sk-ant-api03-abcdefgh1234567890", "sk-ant-api03", "[REDACTED]"},
 		{"openai", "k=sk-proj-1234567890abcdef1234", "sk-proj-1234567890", "[REDACTED]"},
 		{"google", "k=AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGqeCro", "AIzaSyDaGmWKa4JsXZ", "[REDACTED]"},
@@ -163,6 +165,18 @@ func TestRedactorAdversarialAndEdgeCases(t *testing.T) {
 				t.Fatalf("expected %q in redacted output %q", tc.mustKeep, redacted)
 			}
 		})
+	}
+
+	// Non-credential prose containing the word "Basic" must NOT be over-redacted
+	// (e.g., DICOM PS3.15 "Basic Application Level Confidentiality Profile").
+	for _, prose := range []string{
+		"DICOM PS3.15 Basic Application Level Confidentiality Profile",
+		"Enable basic authentication on internal proxy",
+		"Basic profile checks passed with zero findings",
+	} {
+		if got := r.RedactString(prose); got != prose {
+			t.Fatalf("ordinary prose was over-redacted:\n got: %q\nwant: %q", got, prose)
+		}
 	}
 
 	// RedactJSON invalid JSON fallback scrubs secrets and emits a valid JSON string.
